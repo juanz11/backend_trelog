@@ -43,6 +43,8 @@ use App\Http\Controllers\Hub\ManifestController as HubManifestController;
 use App\Http\Controllers\LegalDocumentController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\ContractController;
+use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\StripeWebhookController;
 
 /*
 |--------------------------------------------------------------------------
@@ -66,6 +68,9 @@ Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middle
 
 // Public contact form
 Route::post('/contact', [ContactController::class, 'store'])->middleware('throttle:5,1');
+
+// Stripe webhook (firma verificada, sin auth)
+Route::post('/webhooks/stripe', [StripeWebhookController::class, 'handle']);
 
 // Protected routes
 Route::middleware('auth:sanctum')->group(function () {
@@ -186,6 +191,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Carga masiva de envíos (normalización con IA)
     Route::post('/bulk-import/parse', [BulkImportController::class, 'parse']);
+
+    // Pagos con tarjeta (Stripe PaymentIntent)
+    Route::post('/payments/intent', [PaymentController::class, 'createIntent']);
 
     // Company self-service: executive contract state/request + team agents
     Route::prefix('company')->group(function () {
