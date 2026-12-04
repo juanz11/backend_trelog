@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ShipmentPricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Stripe\Stripe;
@@ -22,7 +23,11 @@ class PaymentController extends Controller
     public function createIntent(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'amount' => 'required|numeric|min:0.5|max:100000',
+            'amount' => 'nullable|numeric|min:0.5|max:100000',
+            'origin' => 'nullable|string|max:500',
+            'destination' => 'nullable|string|max:500',
+            'service_type' => 'nullable|string|max:100',
+            'delivery_mode' => 'nullable|string|max:50',
             'currency' => 'nullable|string|size:3',
         ]);
 
@@ -30,7 +35,30 @@ class PaymentController extends Controller
             return response()->json(['message' => 'Pagos con tarjeta no configurados.'], 503);
         }
 
-        $amountCents = (int) round($data['amount'] * 100);
+        // Si llega la ruta, el monto lo calcula el SERVIDOR con la tarifa
+        // del admin — el amount del cliente se ignora por seguridad.
+        $amount = null;
+        $quote = null;
+        if (! empty($data['origin']) && ! empty($data['destination'])) {
+            $quote = app(ShipmentPricingService::class)->quote(
+                $data['origin'], $data['destination'],
+                $data['service_type'] ?? null, $data['delivery_mode'] ?? null
+            );
+            if (! $quote) {
+                return response()->json([
+                    'message' => 'No se pudo cotizar el envío (revisa las direcciones).',
+                ], 422);
+            }
+            $amount = $quote['amount'];
+        } else {
+            $amount = (float) ($data['amount'] ?? 0);
+        }
+
+        if ($amount <= 0) {
+            return response()->json(['message' => 'Monto inválido.'], 422);
+        }
+
+        $amountCents = (int) round($amount * 100);
         $currency = strtolower($data['currency'] ?? config('services.stripe.currency', 'usd'));
 
         $intent = PaymentIntent::create([
@@ -45,6 +73,7 @@ class PaymentController extends Controller
             'payment_intent_id' => $intent->id,
             'amount' => $amountCents / 100,
             'currency' => $currency,
+            'quote' => $quote,
         ]);
     }
 
@@ -68,6 +97,7 @@ class PaymentController extends Controller
 
         return [
             'ok' => true,
+            'amount' => $paidCents / 100,
             'charge_id' => is_string($intent->latest_charge) ? $intent->latest_charge : $intent->latest_charge?->id,
             'payment_method_id' => is_string($intent->payment_method) ? $intent->payment_method : $intent->payment_method?->id,
         ];

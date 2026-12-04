@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\PricingConfig;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+
+/**
+ * Cotización de envíos del lado del servidor.
+ *
+ * El precio ya NO se confía al cliente: el backend geocodifica origen y
+ * destino, calcula la distancia por calle (Google Directions si hay key,
+ * OSRM como respaldo) y aplica la tarifa de pricing_configs — la misma
+ * que edita el admin. Si algo falla devuelve null y el llamador decide
+ * el fallback.
+ */
+class ShipmentPricingService
+{
+    /**
+     * @return array{km:float,amount:float,base:float,km_rate:float,surcharge:float}|null
+     */
+    public function quote(?string $originAddr, ?string $destAddr, ?string $serviceType, ?string $deliveryMode): ?array
+    {
+        $origin = $this->geocode($originAddr);
+        $dest = $this->geocode($destAddr);
+        if (! $origin || ! $dest) {
+            return null;
+        }
+
+        $km = $this->routeKm($origin, $dest);
+        if ($km === null || $km <= 0) {
+            return null;
+        }
+
+        $cfg = PricingConfig::current();
+        $rates = $cfg->service_rates ?? [];
+        $rate = $rates[$serviceType] ?? [];
+        $base = (float) ($rate['base'] ?? 0);
+        $kmRate = (float) ($rate['per_km'] ?? 0) ?: (float) ($cfg->per_km ?? 0);
+
+        $kmPrice = $base + $km * $kmRate;
+
+        $sur = $cfg->surcharges[$deliveryMode] ?? $cfg->surcharges['standard'] ?? null;
+        $surcharge = 0.0;
+        if ($sur && $kmPrice > 0) {
+            $surcharge = ($sur['type'] ?? 'percent') === 'fixed'
+                ? (float) ($sur['value'] ?? 0)
+                : $kmPrice * (float) ($sur['value'] ?? 0) / 100;
+        }
+
+        return [
+            'km' => round($km, 2),
+            'amount' => round($kmPrice + $surcharge, 2),
+            'base' => $base,
+            'km_rate' => $kmRate,
+            'surcharge' => round($surcharge, 2),
+        ];
+    }
+
+    /** Dirección "calle, ciudad, país" -> ['lat'=>x,'lng'=>y] o null. */
+    private function geocode(?string $address): ?array
+    {
+        $address = trim((string) $address);
+        if ($address === '') {
+            return null;
+        }
+
+        $cacheKey = 'srv-geocode:'.md5(mb_strtolower($address));
+        $cached = Cache::get($cacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        // 1) Google Geocoding si hay key configurada.
+        $key = config('services.google_maps.key');
+        if ($key) {
+            try {
+                $res = Http::timeout(10)->get('https://maps.googleapis.com/maps/api/geocode/json', [
+                    'address' => $address,
+                    'language' => 'es',
+                    'key' => $key,
+                ]);
+                $loc = $res->json()['results'][0]['geometry']['location'] ?? null;
+                if ($res->ok() && $loc) {
+                    $hit = ['lat' => (float) $loc['lat'], 'lng' => (float) $loc['lng']];
+                    Cache::put($cacheKey, $hit, now()->addDays(7));
+                    return $hit;
+                }
+            } catch (\Throwable) {
+                // sigue al respaldo
+            }
+        }
+
+        // 2) Nominatim (OpenStreetMap), igual que el proxy del chofer.
+        try {
+            $res = Http::timeout(10)
+                ->withHeaders(['User-Agent' => 'tr3slog-pricing/1.0 (ops@tr3slog.com)'])
+                ->get('https://nominatim.openstreetmap.org/search', [
+                    'q' => $address,
+                    'format' => 'json',
+                    'limit' => 1,
+                    'countrycodes' => 'do',
+                ]);
+            $hit = $res->json()[0] ?? null;
+            if ($hit) {
+                $out = ['lat' => (float) $hit['lat'], 'lng' => (float) $hit['lon']];
+                Cache::put($cacheKey, $out, now()->addDays(7));
+                return $out;
+            }
+        } catch (\Throwable) {
+        }
+
+        return null;
+    }
+
+    /** Distancia por calles en km entre dos puntos. Google Directions → OSRM. */
+    private function routeKm(array $from, array $to): ?float
+    {
+        $key = config('services.google_maps.key');
+        if ($key) {
+            try {
+                $res = Http::timeout(10)->get('https://maps.googleapis.com/maps/api/directions/json', [
+                    'origin' => $from['lat'].','.$from['lng'],
+                    'destination' => $to['lat'].','.$to['lng'],
+                    'mode' => 'driving',
+                    'key' => $key,
+                ]);
+                $meters = collect($res->json()['routes'][0]['legs'] ?? [])->sum(fn ($l) => $l['distance']['value'] ?? 0);
+                if ($res->ok() && $meters > 0) {
+                    return $meters / 1000;
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        // Respaldo: OSRM público.
+        try {
+            $coords = $from['lng'].','.$from['lat'].';'.$to['lng'].','.$to['lat'];
+            $res = Http::timeout(15)
+                ->withHeaders(['User-Agent' => 'tr3slog-pricing/1.0'])
+                ->get("https://router.project-osrm.org/route/v1/driving/{$coords}", ['overview' => 'false']);
+            $meters = $res->json()['routes'][0]['distance'] ?? null;
+            if ($res->ok() && $meters > 0) {
+                return $meters / 1000;
+            }
+        } catch (\Throwable) {
+        }
+
+        return null;
+    }
+}

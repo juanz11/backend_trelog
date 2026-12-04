@@ -14,6 +14,7 @@ use App\Models\ShipmentRequest;
 use App\Models\User;
 use App\Services\CompanyContractService;
 use App\Services\ShipmentDispatchService;
+use App\Services\ShipmentPricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -164,6 +165,20 @@ class ShipmentController extends Controller
                 'code' => 'contract_none',
                 'message' => 'Tu acceso de agente está suspendido o la empresa no tiene contrato activo.',
             ], 403);
+        }
+
+        // Cotización server-side: el precio lo calcula el backend con la
+        // tarifa del admin (pricing_configs), no el monto que manda el
+        // cliente. Si la cotización falla se conserva el amount del request.
+        $originAddr = implode(', ', array_filter([$data['sender_address'] ?? null, $data['sender_city'] ?? null, $data['sender_country'] ?? null]));
+        $destAddr = implode(', ', array_filter([$data['recipient_address'] ?? null, $data['recipient_city'] ?? null, $data['recipient_country'] ?? null]));
+        $quote = app(ShipmentPricingService::class)->quote(
+            $originAddr, $destAddr,
+            $data['service_type'] ?? null, $data['delivery_mode'] ?? null
+        );
+        if ($quote) {
+            $data['amount'] = $quote['amount'];
+            $data['distance_km'] = $quote['km'];
         }
 
         // Pago: clientes que pagan (no contrato) deben declarar un método válido.
