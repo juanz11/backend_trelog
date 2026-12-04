@@ -66,14 +66,35 @@ class BulkImportController extends Controller
             $ai = $this->heuristic($rows, $rawText, $defaults);
         }
 
+        // Campos faltantes por fila: se calculan en servidor (determinista),
+        // no dependemos de que la IA los reporte.
+        $shipments = array_map(function (array $s) {
+            $s['missing_fields'] = $this->missingFields($s);
+            return $s;
+        }, $ai['shipments'] ?? []);
+
         return response()->json([
             'success' => true,
-            'shipments' => array_slice($ai['shipments'] ?? [], 0, 500),
+            'shipments' => array_slice($shipments, 0, 500),
             'warnings' => $ai['warnings'] ?? [],
             'missing_columns' => $ai['missing_columns'] ?? [],
+            'unrecognized_columns' => $ai['unrecognized_columns'] ?? [],
             'total_rows' => is_array($rows) ? count($rows) : null,
             'ai_used' => ($ai['source'] ?? 'heuristic') === 'gemini',
         ]);
+    }
+
+    /** Campos críticos vacíos en una fila normalizada. */
+    private function missingFields(array $s): array
+    {
+        $required = ['recipient_name', 'recipient_phone', 'recipient_address', 'recipient_city', 'destination'];
+        $missing = [];
+        foreach ($required as $f) {
+            if (! isset($s[$f]) || trim((string) $s[$f]) === '') {
+                $missing[] = $f;
+            }
+        }
+        return $missing;
     }
 
     private function askGemini(?array $rows, ?string $rawText, ?string $companyName, array $defaults): ?array
@@ -106,8 +127,10 @@ REGLAS:
 - Nombres de columnas pueden estar en español, inglés o chino; interpreta sinónimos (ej: "destinatario", "receiver", "收件人" → recipient_name; "teléfono" → phone).
 - Si el origen es ambiguo (varias ciudades), usa la más probable y añádelo a warnings.
 - REMITENTE POR DEFECTO de la empresa: {$companyName}. Campos sender no encontrados en el archivo: {$this->jsonOrEmpty($defaults)} — úsalos como base para sender_* cuando el archivo no los traiga.
+- AUTOCOMPLETA lo que puedas inferir con confianza: país por defecto "DO" si el archivo es dominicano, service_type "Terrestre", delivery_mode "standard", y campos sender_* desde los datos del remitente por defecto cuando el archivo no los traiga. Solo deja null lo realmente desconocido.
+- Para CADA envío incluye "missing_fields": array con los nombres de los campos críticos que quedaron vacíos entre ["recipient_name","recipient_phone","recipient_address","recipient_city","destination"].
 - Devuelve SOLO JSON válido con esta forma exacta, sin markdown:
-{"shipments":[{...}],"warnings":["..."],"missing_columns":["nombres de columnas del archivo que no se pudieron mapear o datos críticos ausentes (teléfono/email destinatario, dirección)"]}
+{"shipments":[{...,"missing_fields":["recipient_phone"]}],"warnings":["..."],"missing_columns":["datos críticos ausentes en todo el archivo"],"unrecognized_columns":["nombres de columnas del archivo original que no aportaron ningún dato al envío"]}
 PROMPT;
 
         $parsed = null;
@@ -164,6 +187,25 @@ PROMPT;
         $shipments = [];
         $warnings = ['IA no disponible: se usó mapeo automático básico. Revise los datos antes de importar.'];
         $missing = [];
+        $unrecognized = [];
+
+        // Columnas del archivo que ningún campo reconoce.
+        $knownNeedles = ['origen', 'origin', 'from', 'sale', 'destino', 'destination', 'to', 'city', 'ciudad',
+            'nombre', 'name', 'destinatario', 'receiver', 'cliente', 'tel', 'phone', 'celular', 'whatsapp',
+            'movil', 'direccion', 'address', 'dir ', 'pais', 'country', 'nacionalidad', 'email', 'correo',
+            'e-mail', 'nota', 'note', 'referencia', 'ref', 'orden', 'pedido'];
+
+        if (is_array($rows)) {
+            $headers = array_keys($rows[0] ?? []);
+            foreach ($headers as $h) {
+                $hl = mb_strtolower((string) $h);
+                $hit = false;
+                foreach ($knownNeedles as $n) {
+                    if (str_contains($hl, $n)) { $hit = true; break; }
+                }
+                if (! $hit) $unrecognized[] = (string) $h;
+            }
+        }
 
         if (is_array($rows)) {
             foreach ($rows as $row) {
@@ -194,7 +236,7 @@ PROMPT;
             }
         }
 
-        return ['shipments' => $shipments, 'warnings' => $warnings, 'missing_columns' => $missing, 'source' => 'heuristic'];
+        return ['shipments' => $shipments, 'warnings' => $warnings, 'missing_columns' => $missing, 'unrecognized_columns' => $unrecognized, 'source' => 'heuristic'];
     }
 
     private function jsonOrEmpty(array $data): string
