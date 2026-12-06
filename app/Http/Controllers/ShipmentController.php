@@ -14,6 +14,7 @@ use App\Models\ShipmentRequest;
 use App\Models\User;
 use App\Services\CompanyContractService;
 use App\Services\ShipmentDispatchService;
+use App\Services\ShipmentPricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -111,6 +112,9 @@ class ShipmentController extends Controller
             'notes' => 'nullable|string',
             'payment_method' => 'nullable|string|in:card,transfer,paypal,affirm,klarna,apple_pay,google_pay,contract',
             'payment_method_id' => 'nullable|string|max:255',
+            'payment_intent_id' => 'nullable|string|max:255',
+            'payment_charge_id' => 'nullable|string|max:255',
+            'paid_at' => 'nullable|date',
             'payment_bank' => 'nullable|string|max:255',
             'payment_reference' => 'nullable|string|max:255',
             'charge_to_account' => 'nullable|string|max:255',
@@ -163,6 +167,72 @@ class ShipmentController extends Controller
                 'message' => 'Tu acceso de agente está suspendido o la empresa no tiene contrato activo.',
             ], 403);
         }
+
+        // Cotización server-side: el precio lo calcula el backend con la
+        // tarifa del admin (pricing_configs), no el monto que manda el
+        // cliente. Si la cotización falla se conserva el amount del request.
+        $originAddr = implode(', ', array_filter([$data['sender_address'] ?? null, $data['sender_city'] ?? null, $data['sender_country'] ?? null]));
+        $destAddr = implode(', ', array_filter([$data['recipient_address'] ?? null, $data['recipient_city'] ?? null, $data['recipient_country'] ?? null]));
+        $quote = app(ShipmentPricingService::class)->quote(
+            $originAddr, $destAddr,
+            $data['service_type'] ?? null, $data['delivery_mode'] ?? null
+        );
+        if ($quote) {
+            $data['amount'] = $quote['amount'];
+            $data['distance_km'] = $quote['km'];
+        }
+
+        // Pago: clientes que pagan (no contrato) deben declarar un método válido.
+        // "contract" solo aplica cuando el envío realmente consume cupo ($contract).
+        $payingRoles = ['customer', 'company', 'executive_client'];
+        $requiresPayment = ! $contract && $user->hasAnyRole($payingRoles);
+        $paymentStatus = null;
+
+        if ($requiresPayment) {
+            $method = $data['payment_method'] ?? null;
+            if (! $method || $method === 'contract') {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'payment_required',
+                    'message' => 'Selecciona un método de pago válido para crear el envío.',
+                ], 422);
+            }
+
+            if ($method === 'card') {
+                if (empty($data['payment_intent_id']) || empty($data['amount']) || (float) $data['amount'] <= 0) {
+                    return response()->json([
+                        'success' => false,
+                        'code' => 'payment_verification_failed',
+                        'message' => 'No se pudo verificar el pago con tarjeta. Inténtalo de nuevo.',
+                    ], 422);
+                }
+                try {
+                    $charge = PaymentController::verifiedCharge($data['payment_intent_id'], (float) $data['amount']);
+                } catch (\Throwable) {
+                    $charge = ['ok' => false];
+                }
+                if (! ($charge['ok'] ?? false)) {
+                    return response()->json([
+                        'success' => false,
+                        'code' => 'payment_verification_failed',
+                        'message' => $charge['message'] ?? 'El pago con tarjeta no se completó. Inténtalo de nuevo.',
+                    ], 422);
+                }
+                $data['payment_method_id'] = $charge['payment_method_id'] ?? $data['payment_method_id'] ?? null;
+                $data['payment_charge_id'] = $charge['charge_id'] ?? null;
+                $data['paid_at'] = now();
+                $paymentStatus = 'paid';
+            } else {
+                // Métodos manuales: no hay cargo Stripe; limpiamos IDs de tarjeta.
+                $data['payment_intent_id'] = null;
+                $data['payment_charge_id'] = null;
+                $data['paid_at'] = null;
+                $paymentStatus = 'pending'; // transferencia/paypal/etc: Finanzas confirma
+            }
+        } elseif ($contract) {
+            $paymentStatus = 'contract';
+        }
+        $data['payment_status'] = $paymentStatus;
 
         $prohibitedDoc = LegalDocument::find($data['prohibited_document_id']);
         if (!$prohibitedDoc || $prohibitedDoc->type !== 'prohibited_items' || !$prohibitedDoc->is_active) {
