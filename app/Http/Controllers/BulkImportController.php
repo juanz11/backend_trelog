@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BulkImport;
 use App\Services\CompanyContractService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -201,5 +202,70 @@ PROMPT;
     {
         $clean = array_filter($data, fn ($v) => $v !== null && $v !== '');
         return $clean ? json_encode($clean, JSON_UNESCAPED_UNICODE) : 'ninguno';
+    }
+
+    /** Crea el lote antes de importar: el front luego marca cada envío con bulk_import_id. */
+    public function store(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'filename' => 'nullable|string|max:255',
+            'total_rows' => 'nullable|integer|min:0|max:2000',
+        ]);
+
+        $import = BulkImport::create([
+            'user_id' => $request->user()->id,
+            'company_id' => app(CompanyContractService::class)->company($request->user())?->id,
+            'filename' => $data['filename'] ?? null,
+            'total_rows' => $data['total_rows'] ?? 0,
+            'status' => BulkImport::STATUS_PROCESSING,
+        ]);
+
+        return response()->json($import, 201);
+    }
+
+    /** Cierra el lote con los conteos finales del front. */
+    public function update(Request $request, BulkImport $bulkImport): JsonResponse
+    {
+        if ($bulkImport->user_id !== $request->user()->id) {
+            return response()->json(['message' => 'Este lote no te pertenece.'], 403);
+        }
+
+        $data = $request->validate([
+            'failed_count' => 'nullable|integer|min:0',
+            'status' => 'nullable|string|in:processing,done,done_with_errors,failed',
+        ]);
+
+        $failed = $data['failed_count'] ?? $bulkImport->failed_count;
+        $created = $bulkImport->shipments()->count();
+        $status = $data['status'] ?? ($failed > 0 ? BulkImport::STATUS_DONE_WITH_ERRORS : BulkImport::STATUS_DONE);
+
+        $bulkImport->update([
+            'created_count' => $created,
+            'failed_count' => $failed,
+            'status' => $status,
+        ]);
+
+        return response()->json($bulkImport->fresh());
+    }
+
+    /**
+     * Listado de cargas masivas con sus destinos.
+     * Operations/admin ven todas; el cliente corporativo ve solo las suyas.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $query = BulkImport::with([
+            'user:id,name,email',
+            'company:id,name',
+            'shipments:id,bulk_import_id,tracking_number,origin,destination,recipient_name,recipient_city,recipient_country,status',
+        ])->orderByDesc('created_at');
+
+        if (! $user->can('dispatch.manage') && ! $user->can('users.view')) {
+            $query->where('user_id', $user->id);
+        }
+
+        return response()->json($query->limit(200)->get());
     }
 }

@@ -118,6 +118,7 @@ class ShipmentController extends Controller
             'distance_km' => 'nullable|numeric|min:0',
             'prohibited_accepted' => 'required|accepted',
             'prohibited_document_id' => 'required|integer|exists:legal_documents,id',
+            'bulk_import_id' => 'nullable|integer|exists:bulk_imports,id',
         ]);
 
         $user = $request->user();
@@ -179,6 +180,14 @@ class ShipmentController extends Controller
             $data['company_id'] = $company->id;
             $data['contract_id'] = $contract->id;
             $data['payment_method'] = 'contract'; // cobro diferido: va contra el cupo del contrato
+        }
+        // Carga masiva: solo se permite si el lote pertenece al usuario.
+        if (! empty($data['bulk_import_id'])) {
+            $owns = \App\Models\BulkImport::whereKey($data['bulk_import_id'])
+                ->where('user_id', $user->id)->exists();
+            if (! $owns) {
+                return response()->json(['message' => 'El lote de carga masiva no existe o no te pertenece.'], 422);
+            }
         }
         $data['prohibited_declared_at'] = now();
         $data['prohibited_list_version'] = $prohibitedDoc->version;

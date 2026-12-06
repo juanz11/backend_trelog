@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'user_id',
     'company_id',
     'contract_id',
+    'bulk_import_id',
     'driver_id',
     'assigned_at',
     'tracking_number',
@@ -101,6 +102,11 @@ class Shipment extends Model
     public function contract(): BelongsTo
     {
         return $this->belongsTo(Contract::class);
+    }
+
+    public function bulkImport(): BelongsTo
+    {
+        return $this->belongsTo(BulkImport::class);
     }
 
     public function driver(): BelongsTo

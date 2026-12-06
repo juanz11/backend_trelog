@@ -184,8 +184,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/{contract}/add-quota', [ContractController::class, 'addQuota'])->middleware('permission:users.edit');
     });
 
-    // Carga masiva de envíos (normalización con IA)
+    // Carga masiva de envíos (normalización con IA + lotes)
     Route::post('/bulk-import/parse', [BulkImportController::class, 'parse']);
+    Route::post('/bulk-imports', [BulkImportController::class, 'store']);
+    Route::patch('/bulk-imports/{bulkImport}', [BulkImportController::class, 'update']);
+    Route::get('/bulk-imports', [BulkImportController::class, 'index']);
 
     // Company self-service: executive contract state/request + team agents
     Route::prefix('company')->group(function () {

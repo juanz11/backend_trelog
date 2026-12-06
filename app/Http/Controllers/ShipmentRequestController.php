@@ -17,7 +17,7 @@ class ShipmentRequestController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $query = ShipmentRequest::with(['shipment.client:id,name,email', 'driver:id,name,email', 'client:id,name,email', 'reviewer:id,name'])
+        $query = ShipmentRequest::with(['shipment.client.roles', 'driver:id,name,email', 'client:id,name,email', 'reviewer:id,name'])
             ->orderByDesc('created_at');
 
         if ($request->has('status')) {
@@ -28,7 +28,18 @@ class ShipmentRequestController extends Controller
             $query->where('driver_id', $request->get('driver_id'));
         }
 
-        return response()->json($query->get());
+        $rows = $query->get();
+
+        $rows->each(function (ShipmentRequest $req) {
+            if ($req->shipment) {
+                $req->shipment->client_type = $req->shipment->client?->hasAnyRole(['company', 'executive_client'])
+                    ? 'empresa'
+                    : 'persona';
+                $req->shipment->client_name = $req->shipment->client?->name;
+            }
+        });
+
+        return response()->json($rows);
     }
 
     public function pendingCount(Request $request): JsonResponse
