@@ -160,6 +160,7 @@ class RolePermissionSeeder extends Seeder
                 'users.view',
                 'contracts.view',
                 'shipments.view',
+                'manifests.view',
             ],
             'shipment_agent' => [
                 'shipments.create',
