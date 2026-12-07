@@ -2,12 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\BulkImportSummaryMail;
 use App\Models\BulkImport;
+use App\Models\Manifest;
+use App\Models\ManifestDetail;
+use App\Models\Shipment;
 use App\Services\CompanyContractService;
+use App\Services\ManifestService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * Carga masiva de envíos: recibe filas de un Excel/CSV/XML (o texto crudo)
@@ -281,11 +287,21 @@ PROMPT;
         $created = $bulkImport->shipments()->count();
         $status = $data['status'] ?? ($failed > 0 ? BulkImport::STATUS_DONE_WITH_ERRORS : BulkImport::STATUS_DONE);
 
+        $wasProcessing = $bulkImport->status === BulkImport::STATUS_PROCESSING;
         $bulkImport->update([
             'created_count' => $created,
             'failed_count' => $failed,
             'status' => $status,
         ]);
+
+        $email = $bulkImport->user?->email;
+        if ($wasProcessing && $created > 0 && $email && $status !== BulkImport::STATUS_PROCESSING) {
+            try {
+                Mail::to($email)->send(new BulkImportSummaryMail($bulkImport));
+            } catch (\Throwable $e) {
+                Log::warning("No se pudo enviar el resumen de la carga masiva {$bulkImport->id}: {$e->getMessage()}");
+            }
+        }
 
         return response()->json($bulkImport->fresh());
     }
@@ -301,13 +317,70 @@ PROMPT;
         $query = BulkImport::with([
             'user:id,name,email',
             'company:id,name',
-            'shipments:id,bulk_import_id,tracking_number,origin,destination,recipient_name,recipient_city,recipient_country,status',
+            'manifests:id,bulk_import_id,code,status',
+            'shipments:id,bulk_import_id,tracking_number,origin,destination,recipient_name,recipient_phone,recipient_address,recipient_city,recipient_country,notes,status',
         ])->orderByDesc('created_at');
 
         if (! $user->can('dispatch.manage') && ! $user->can('users.view')) {
             $query->where('user_id', $user->id);
         }
 
-        return response()->json($query->limit(200)->get());
+        $imports = $query->limit(200)->get();
+
+        // Manifiesto vigente (último) de cada envío del lote.
+        $shipmentIds = $imports->flatMap(fn ($b) => $b->shipments->pluck('id'))->all();
+        $current = ManifestDetail::with('manifest:id,code,status')
+            ->whereIn('shipment_id', $shipmentIds)
+            ->orderBy('id')
+            ->get()
+            ->keyBy('shipment_id');
+
+        $imports->each(fn (BulkImport $b) => $b->shipments->each(function (Shipment $s) use ($current) {
+            $m = $current->get($s->id)?->manifest;
+            $s->setAttribute('manifest_id', $m?->id);
+            $s->setAttribute('manifest_code', $m?->code);
+            $s->setAttribute('manifest_status', $m?->status);
+        }));
+
+        return response()->json($imports);
+    }
+
+    /**
+     * Operaciones: crea un manifiesto "masivo" con los envíos del lote que
+     * aún no están en un manifiesto abierto (o solo con los indicados).
+     */
+    public function manifest(Request $request, BulkImport $bulkImport, ManifestService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'shipment_ids' => 'nullable|array',
+            'shipment_ids.*' => 'integer',
+        ]);
+
+        $closed = [Manifest::STATUS_COMPLETADO, Manifest::STATUS_COMPLETADO_CON_INCIDENCIAS, Manifest::STATUS_TRANSFERIDO];
+        $shipments = $bulkImport->shipments()
+            ->whereNotIn('status', ['delivered', 'entregado', 'entregada', 'cancelled', 'cancelado', 'returned', 'devuelto', 'cancel_requested'])
+            ->whereDoesntHave('manifestDetail', fn ($q) => $q->whereHas('manifest', fn ($m) => $m->whereNotIn('status', $closed)))
+            ->when(! empty($data['shipment_ids']), fn ($q) => $q->whereIn('id', $data['shipment_ids']))
+            ->orderBy('id')
+            ->get(['id', 'tracking_number']);
+
+        if ($shipments->isEmpty()) {
+            return response()->json(['message' => 'No hay envíos pendientes de manifestar en esta carga.'], 422);
+        }
+
+        $prefix = 'MAS-L'.str_pad((string) $bulkImport->id, 4, '0', STR_PAD_LEFT).'-';
+        $n = $bulkImport->manifests()->count() + 1;
+        while (Manifest::where('code', $prefix.$n)->exists()) {
+            $n++;
+        }
+
+        $manifest = $service->create(
+            $shipments->map(fn (Shipment $s) => ['tracking_code' => $s->tracking_number, 'shipment_id' => $s->id])->all(),
+            $request->user(),
+            null,
+            $prefix.$n
+        );
+
+        return response()->json($manifest->toApi(), 201);
     }
 }

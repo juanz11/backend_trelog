@@ -28,7 +28,7 @@ class Manifest extends Model
     ];
 
     protected $fillable = [
-        'code', 'status', 'driver_id', 'vehicle_id', 'origin_manifest_id',
+        'code', 'status', 'driver_id', 'vehicle_id', 'origin_manifest_id', 'bulk_import_id',
         'created_by', 'assignment_rejection_reason', 'roadside_assistance_pending',
         'started_at', 'closed_at', 'handover_closed_at', 'handover_discrepancies',
         'hub_received_at', 'hub_dispatched_at',
@@ -65,6 +65,11 @@ class Manifest extends Model
     public function origin(): BelongsTo
     {
         return $this->belongsTo(Manifest::class, 'origin_manifest_id');
+    }
+
+    public function bulkImport(): BelongsTo
+    {
+        return $this->belongsTo(BulkImport::class);
     }
 
     public function derivedManifests(): HasMany
@@ -114,7 +119,7 @@ class Manifest extends Model
     /** Serialización alineada con el contrato del frontend/mock API. */
     public function toApi(): array
     {
-        $this->loadMissing(['details.shipment', 'transferRequests', 'driver.driverProfile', 'vehicle']);
+        $this->loadMissing(['details.shipment', 'transferRequests', 'driver.driverProfile', 'vehicle', 'bulkImport.company:id,name', 'bulkImport.user:id,name,email']);
 
         return [
             'id' => $this->id,
@@ -135,6 +140,13 @@ class Manifest extends Model
             ] : null,
             'vehiculoId' => $this->vehicle_id,
             'idManifiestoOrigen' => $this->origin_manifest_id,
+            'tipo' => $this->bulk_import_id ? 'masivo' : 'local',
+            'cargaMasiva' => $this->bulkImport ? [
+                'id' => $this->bulkImport->id,
+                'archivo' => $this->bulkImport->filename,
+                'cliente' => $this->bulkImport->company?->name ?? $this->bulkImport->user?->name,
+                'fecha' => $this->bulkImport->created_at?->toISOString(),
+            ] : null,
             'creadoPor' => $this->created_by,
             'fechaCreacion' => $this->created_at?->toISOString(),
             'fechaInicioRuta' => $this->started_at?->toISOString(),
@@ -167,6 +179,7 @@ class Manifest extends Model
                     'telefono' => $d->shipment->recipient_phone,
                     'email' => $d->shipment->recipient_email,
                     'notas' => $d->shipment->notes,
+                    'cargaMasivaId' => $d->shipment->bulk_import_id,
                     'peso' => $d->shipment->weight ?: collect($d->shipment->packages ?: [])->sum('weight') ?: null,
                     'piezas' => $d->shipment->pieces ?: collect($d->shipment->packages ?: [])->sum('pieces') ?: null,
                     'monto' => $d->shipment->amount,

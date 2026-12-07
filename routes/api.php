@@ -194,6 +194,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/bulk-imports', [BulkImportController::class, 'store']);
     Route::patch('/bulk-imports/{bulkImport}', [BulkImportController::class, 'update']);
     Route::get('/bulk-imports', [BulkImportController::class, 'index']);
+    Route::post('/bulk-imports/{bulkImport}/manifest', [BulkImportController::class, 'manifest'])->middleware('permission:manifests.manage');
 
     // Pagos con tarjeta (Stripe PaymentIntent)
     Route::post('/payments/intent', [PaymentController::class, 'createIntent']);

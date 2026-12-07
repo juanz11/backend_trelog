@@ -33,7 +33,10 @@ class ShipmentObserver
     public function created(Shipment $shipment): void
     {
         $this->logStatus($shipment);
-        app(ShipmentNotificationService::class)->notify($shipment, 'confirmed');
+        // Las cargas masivas reciben un único resumen al cerrar el lote.
+        if (! $shipment->bulk_import_id) {
+            app(ShipmentNotificationService::class)->notify($shipment, 'confirmed');
+        }
     }
 
     public function updated(Shipment $shipment): void

@@ -43,7 +43,7 @@ class ShipmentController extends Controller
             $query->where('user_id', $user->id);
         }
 
-        $shipments = $query->with(['driver.driverProfile', 'manifestDetail.manifest', 'stop', 'client', 'returnReviewer', 'returnProcessor'])->orderByDesc('created_at')->get();
+        $shipments = $query->with(['driver.driverProfile', 'manifestDetail.manifest', 'stop', 'client', 'returnReviewer', 'returnProcessor', 'bulkImport:id,filename,company_id', 'bulkImport.company:id,name'])->orderByDesc('created_at')->get();
 
         // Add parsed tracking data to each shipment and reflect open incidents
         $shipments->transform(function ($shipment) {

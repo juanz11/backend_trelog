@@ -32,4 +32,9 @@ class BulkImport extends Model
     {
         return $this->hasMany(Shipment::class);
     }
+
+    public function manifests(): HasMany
+    {
+        return $this->hasMany(Manifest::class);
+    }
 }

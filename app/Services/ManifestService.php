@@ -53,6 +53,33 @@ class ManifestService
     /* ---------------------------------------------------------------- */
 
     /**
+     * Un manifiesto es "local" o "masivo" (un solo lote de carga masiva).
+     * Devuelve el lote de las guías o null si son locales; rechaza mezclas.
+     */
+    private function bulkImportFor(array $stops): ?int
+    {
+        $trackings = array_map(fn ($s) => trim($s['tracking_code']), array_values($stops));
+        $ids = array_filter(array_map(fn ($s) => $s['shipment_id'] ?? null, array_values($stops)));
+
+        $batches = Shipment::where(fn ($q) => $q->whereIn('tracking_number', $trackings)->orWhereIn('id', $ids))
+            ->pluck('bulk_import_id')
+            ->map(fn ($v) => $v === null ? 'local' : (int) $v)
+            ->unique()
+            ->values();
+
+        if ($batches->count() > 1) {
+            abort(422, json_encode([
+                'message' => 'No se pueden mezclar envíos locales con envíos de una carga masiva (ni dos cargas distintas) en el mismo manifiesto.',
+                'lotes' => $batches->all(),
+            ]));
+        }
+
+        $only = $batches->first();
+
+        return is_int($only) ? $only : null;
+    }
+
+    /**
      * stops: [{tracking_code, shipment_id?}] en orden de visita.
      */
     public function create(array $stops, ?User $creator, ?int $originId = null, ?string $code = null): Manifest
@@ -99,6 +126,7 @@ class ManifestService
                 'status' => Manifest::STATUS_CREADO,
                 'created_by' => $creator?->id,
                 'origin_manifest_id' => $originId,
+                'bulk_import_id' => $this->bulkImportFor($stops),
             ]);
 
             foreach (array_values($stops) as $i => $stop) {
@@ -148,6 +176,7 @@ class ManifestService
                 ]));
             }
 
+            $manifest->update(['bulk_import_id' => $this->bulkImportFor($stops)]);
             $manifest->details()->delete();
             foreach (array_values($stops) as $i => $stop) {
                 $tracking = $stop['tracking_code'];

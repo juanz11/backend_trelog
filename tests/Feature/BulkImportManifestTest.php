@@ -1,0 +1,140 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Mail\BulkImportSummaryMail;
+use App\Mail\ShipmentStatusMail;
+use App\Models\BulkImport;
+use App\Models\Permission;
+use App\Models\Shipment;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class BulkImportManifestTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $ops;
+    private User $client;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['manifests.view', 'manifests.manage', 'dispatch.manage'] as $name) {
+            Permission::firstOrCreate(['name' => $name], [
+                'display_name' => $name, 'description' => $name, 'module' => 'manifests',
+            ]);
+        }
+        $this->ops = User::factory()->create();
+        $this->ops->givePermissionTo(['manifests.view', 'manifests.manage', 'dispatch.manage']);
+        $this->client = User::factory()->create();
+    }
+
+    private function shipment(?int $batchId, string $tracking): Shipment
+    {
+        return Shipment::forceCreate([
+            'user_id' => $this->client->id,
+            'tracking_number' => $tracking,
+            'origin' => 'Santo Domingo, DO',
+            'destination' => 'Santiago, DO',
+            'status' => 'pending',
+            'bulk_import_id' => $batchId,
+        ]);
+    }
+
+    private function batch(int $rows): BulkImport
+    {
+        $b = BulkImport::create(['user_id' => $this->client->id, 'filename' => 'corp.xlsx', 'total_rows' => $rows, 'status' => 'done']);
+        for ($i = 1; $i <= $rows; $i++) {
+            $this->shipment($b->id, "MAS-{$b->id}-{$i}");
+        }
+
+        return $b;
+    }
+
+    public function test_crea_manifiesto_masivo_con_envios_pendientes_del_lote(): void
+    {
+        $b = $this->batch(5);
+        Sanctum::actingAs($this->ops);
+
+        $m = $this->postJson("/api/bulk-imports/{$b->id}/manifest")->assertCreated()->json();
+        $this->assertSame('masivo', $m['tipo']);
+        $this->assertSame($b->id, $m['cargaMasiva']['id']);
+        $this->assertCount(5, $m['detalles']);
+        $this->assertStringStartsWith('MAS-L', $m['codigo']);
+
+        // Ya no quedan pendientes en el lote.
+        $this->postJson("/api/bulk-imports/{$b->id}/manifest")->assertStatus(422);
+
+        $list = $this->getJson('/api/bulk-imports')->assertOk()->json();
+        $this->assertSame($m['codigo'], $list[0]['manifests'][0]['code']);
+        $this->assertSame($m['codigo'], $list[0]['shipments'][0]['manifest_code']);
+    }
+
+    public function test_permite_dividir_el_lote_en_varios_manifiestos(): void
+    {
+        $b = $this->batch(4);
+        $ids = $b->shipments()->orderBy('id')->pluck('id');
+        Sanctum::actingAs($this->ops);
+
+        $m1 = $this->postJson("/api/bulk-imports/{$b->id}/manifest", ['shipment_ids' => $ids->take(2)->all()])->assertCreated()->json();
+        $m2 = $this->postJson("/api/bulk-imports/{$b->id}/manifest")->assertCreated()->json();
+        $this->assertCount(2, $m1['detalles']);
+        $this->assertCount(2, $m2['detalles']);
+        $this->assertNotSame($m1['codigo'], $m2['codigo']);
+    }
+
+    public function test_no_mezcla_envios_locales_con_masivos(): void
+    {
+        $b = $this->batch(1);
+        $this->shipment(null, 'LOCAL-1');
+        Sanctum::actingAs($this->ops);
+
+        $this->postJson('/api/manifests', ['stops' => [
+            ['tracking_code' => 'LOCAL-1'],
+            ['tracking_code' => "MAS-{$b->id}-1"],
+        ]])->assertStatus(422);
+
+        $local = $this->postJson('/api/manifests', ['stops' => [['tracking_code' => 'LOCAL-1']]])->assertCreated()->json();
+        $this->assertSame('local', $local['tipo']);
+
+        $manual = $this->postJson('/api/manifests', ['stops' => [['tracking_code' => "MAS-{$b->id}-1"]]])->assertCreated()->json();
+        $this->assertSame('masivo', $manual['tipo']);
+    }
+
+    public function test_solo_operaciones_puede_crear_manifiesto_masivo(): void
+    {
+        $b = $this->batch(1);
+        Sanctum::actingAs($this->client);
+        $this->postJson("/api/bulk-imports/{$b->id}/manifest")->assertForbidden();
+    }
+
+    public function test_carga_masiva_envia_un_solo_correo_con_el_listado(): void
+    {
+        Mail::fake();
+        $b = BulkImport::create(['user_id' => $this->client->id, 'filename' => 'corp.xlsx', 'total_rows' => 3, 'status' => 'processing']);
+        for ($i = 1; $i <= 3; $i++) {
+            $this->shipment($b->id, "MAS-{$b->id}-{$i}");
+        }
+        Mail::assertNotSent(ShipmentStatusMail::class);
+
+        Sanctum::actingAs($this->client);
+        $this->patchJson("/api/bulk-imports/{$b->id}", ['failed_count' => 0])->assertOk();
+        $this->patchJson("/api/bulk-imports/{$b->id}", ['failed_count' => 0])->assertOk();
+
+        Mail::assertSent(BulkImportSummaryMail::class, 1);
+        Mail::assertSent(BulkImportSummaryMail::class, fn ($m) => $m->hasTo($this->client->email) && count($m->attachments()) === 1);
+        Mail::assertNotSent(ShipmentStatusMail::class);
+    }
+
+    public function test_envio_local_sigue_enviando_su_correo(): void
+    {
+        Mail::fake();
+        $this->shipment(null, 'LOCAL-9');
+        Mail::assertSent(ShipmentStatusMail::class, fn ($m) => $m->event === 'confirmed');
+    }
+}
