@@ -46,8 +46,29 @@ class BulkImportController extends Controller
         'notes' => 'notas/referencia del envío',
     ];
 
+    /** La carga masiva es exclusiva de clientes corporativos (miembros de
+     *  empresa: ejecutivo o agente) y del personal operativo. */
+    private function corporateOnly(Request $request): ?JsonResponse
+    {
+        $user = $request->user();
+        $isStaff = $user->hasAnyRole(['admin', 'operations', 'ops_supervisor']);
+        $isCompany = app(CompanyContractService::class)->company($user) !== null;
+        if ($isStaff || $isCompany) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'La carga masiva está disponible solo para clientes corporativos.',
+        ], 403);
+    }
+
     public function parse(Request $request): JsonResponse
     {
+        if ($resp = $this->corporateOnly($request)) {
+            return $resp;
+        }
+
         $data = $request->validate([
             'filename' => 'nullable|string|max:255',
             'rows' => 'nullable|array|max:2000',
@@ -255,6 +276,10 @@ PROMPT;
     /** Crea el lote antes de importar: el front luego marca cada envío con bulk_import_id. */
     public function store(Request $request): JsonResponse
     {
+        if ($resp = $this->corporateOnly($request)) {
+            return $resp;
+        }
+
         $data = $request->validate([
             'filename' => 'nullable|string|max:255',
             'total_rows' => 'nullable|integer|min:0|max:2000',
@@ -274,6 +299,10 @@ PROMPT;
     /** Cierra el lote con los conteos finales del front. */
     public function update(Request $request, BulkImport $bulkImport): JsonResponse
     {
+        if ($resp = $this->corporateOnly($request)) {
+            return $resp;
+        }
+
         if ($bulkImport->user_id !== $request->user()->id) {
             return response()->json(['message' => 'Este lote no te pertenece.'], 403);
         }

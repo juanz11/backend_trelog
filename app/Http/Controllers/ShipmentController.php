@@ -22,6 +22,12 @@ use Illuminate\Support\Str;
 
 class ShipmentController extends Controller
 {
+    private const PICKUP_WINDOWS = ['08:00 - 12:00', '12:00 - 15:00', '15:00 - 18:00', '18:00 - 20:00'];
+
+    private const PICKUP_TZ = 'America/Santo_Domingo';
+
+    private const PICKUP_CUTOFF_HOUR = 20;
+
     public function __construct(private ShipmentDispatchService $dispatch)
     {
     }
@@ -124,6 +130,10 @@ class ShipmentController extends Controller
             'prohibited_document_id' => 'required|integer|exists:legal_documents,id',
             'bulk_import_id' => 'nullable|integer|exists:bulk_imports,id',
         ]);
+
+        if ($resp = $this->validatePickupSchedule($data)) {
+            return $resp;
+        }
 
         $user = $request->user();
         if ($user->hasAnyRole(['customer', 'executive_client']) && (is_null($user->email_verified_at) || is_null($user->phone_verified_at))) {
@@ -436,6 +446,10 @@ class ShipmentController extends Controller
             'notes' => 'nullable|string',
         ]);
 
+        if ($resp = $this->validatePickupSchedule($data)) {
+            return $resp;
+        }
+
         $status = $data['status'] ?? null;
         $packages = array_key_exists('packages', $data) ? $data['packages'] : null;
         unset($data['status'], $data['packages']);
@@ -727,6 +741,54 @@ class ShipmentController extends Controller
             'return_processed_by' => $shipment->return_processed_by,
             'return_processor' => ['id' => $user->id, 'name' => $user->name],
         ]);
+    }
+
+    /**
+     * Misma regla que el formulario: la fecha de recogida no puede ser
+     * pasada, la ventana debe ser una de las configuradas y para "hoy"
+     * se respeta el cierre de operaciones (20:00 hora RD) y la hora fin
+     * de la ventana elegida.
+     */
+    private function validatePickupSchedule(array $data): ?JsonResponse
+    {
+        $date = $data['pickup_date'] ?? null;
+        $window = $data['pickup_window'] ?? null;
+        if (! $date && ! $window) {
+            return null;
+        }
+
+        if ($window !== null && ! in_array($window, self::PICKUP_WINDOWS, true)) {
+            return response()->json(['message' => 'Ventana de horario no válida.'], 422);
+        }
+
+        try {
+            $date = $date ? \Carbon\Carbon::parse($date, self::PICKUP_TZ)->toDateString() : null;
+        } catch (\Throwable) {
+            return response()->json(['message' => 'Fecha de recogida no válida.'], 422);
+        }
+
+        $now = now(self::PICKUP_TZ);
+        $today = $now->toDateString();
+        $date = $date ?: $today;
+
+        if ($date < $today) {
+            return response()->json(['message' => 'La fecha de recogida no puede ser anterior a hoy.'], 422);
+        }
+
+        if ($date === $today) {
+            if ($now->hour >= self::PICKUP_CUTOFF_HOUR) {
+                return response()->json(['message' => 'Ya cerró el horario de recogida de hoy. Programa la recogida para mañana.'], 422);
+            }
+            if ($window) {
+                $end = explode(' - ', $window)[1] ?? null;
+                [$endHour, $endMin] = array_pad(explode(':', (string) $end), 2, '0');
+                if ($now->hour * 60 + $now->minute >= ((int) $endHour * 60 + (int) $endMin)) {
+                    return response()->json(['message' => 'La ventana de horario ya no está disponible para hoy.'], 422);
+                }
+            }
+        }
+
+        return null;
     }
 
     private function hasOpenIncident(Shipment $shipment): bool
