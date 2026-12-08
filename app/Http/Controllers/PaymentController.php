@@ -28,6 +28,14 @@ class PaymentController extends Controller
             'destination' => 'nullable|string|max:500',
             'service_type' => 'nullable|string|max:100',
             'delivery_mode' => 'nullable|string|max:50',
+            'weight' => 'nullable|numeric|min:0',
+            'weight_unit' => 'nullable|string|in:kg,lb',
+            'packages' => 'nullable|array',
+            'packages.*.weight' => 'nullable|numeric|min:0',
+            'packages.*.weight_unit' => 'nullable|string|in:kg,lb',
+            'packages.*.length_cm' => 'nullable|numeric|min:0',
+            'packages.*.width_cm' => 'nullable|numeric|min:0',
+            'packages.*.height_cm' => 'nullable|numeric|min:0',
             'currency' => 'nullable|string|size:3',
         ]);
 
@@ -42,7 +50,8 @@ class PaymentController extends Controller
         if (! empty($data['origin']) && ! empty($data['destination'])) {
             $quote = app(ShipmentPricingService::class)->quote(
                 $data['origin'], $data['destination'],
-                $data['service_type'] ?? null, $data['delivery_mode'] ?? null
+                $data['service_type'] ?? null, $data['delivery_mode'] ?? null,
+                $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? []
             );
             if (! $quote) {
                 return response()->json([

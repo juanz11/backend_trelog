@@ -175,7 +175,8 @@ class ShipmentController extends Controller
         $destAddr = implode(', ', array_filter([$data['recipient_address'] ?? null, $data['recipient_city'] ?? null, $data['recipient_country'] ?? null]));
         $quote = app(ShipmentPricingService::class)->quote(
             $originAddr, $destAddr,
-            $data['service_type'] ?? null, $data['delivery_mode'] ?? null
+            $data['service_type'] ?? null, $data['delivery_mode'] ?? null,
+            $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? []
         );
         if ($quote) {
             $data['amount'] = $quote['amount'];

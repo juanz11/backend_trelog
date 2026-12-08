@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\PricingConfig;
+use App\Services\ShipmentPricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -11,6 +12,42 @@ class PricingConfigController extends Controller
     public function show(Request $request): JsonResponse
     {
         return response()->json(PricingConfig::current());
+    }
+
+    /**
+     * Cotización previa del envío (misma fórmula que usa el cobro):
+     * distancia real + peso facturable + tarifa del admin.
+     */
+    public function quote(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'origin' => 'required|string|max:500',
+            'destination' => 'required|string|max:500',
+            'service_type' => 'nullable|string|max:100',
+            'delivery_mode' => 'nullable|string|max:50',
+            'weight' => 'nullable|numeric|min:0',
+            'weight_unit' => 'nullable|string|in:kg,lb',
+            'packages' => 'nullable|array',
+            'packages.*.weight' => 'nullable|numeric|min:0',
+            'packages.*.weight_unit' => 'nullable|string|in:kg,lb',
+            'packages.*.length_cm' => 'nullable|numeric|min:0',
+            'packages.*.width_cm' => 'nullable|numeric|min:0',
+            'packages.*.height_cm' => 'nullable|numeric|min:0',
+        ]);
+
+        $quote = app(ShipmentPricingService::class)->quote(
+            $data['origin'], $data['destination'],
+            $data['service_type'] ?? null, $data['delivery_mode'] ?? null,
+            $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? []
+        );
+
+        if (! $quote) {
+            return response()->json([
+                'message' => 'No se pudo cotizar el envío (revisa las direcciones).',
+            ], 422);
+        }
+
+        return response()->json(['quote' => $quote]);
     }
 
     public function update(Request $request): JsonResponse

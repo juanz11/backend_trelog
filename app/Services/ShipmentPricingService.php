@@ -18,9 +18,9 @@ use Illuminate\Support\Facades\Http;
 class ShipmentPricingService
 {
     /**
-     * @return array{km:float,amount:float,base:float,km_rate:float,surcharge:float}|null
+     * @return array{km:float,amount:float,base:float,km_rate:float,per_lb:float,weight_lb:float,weight_price:float,surcharge:float}|null
      */
-    public function quote(?string $originAddr, ?string $destAddr, ?string $serviceType, ?string $deliveryMode): ?array
+    public function quote(?string $originAddr, ?string $destAddr, ?string $serviceType, ?string $deliveryMode, $weight = null, ?string $weightUnit = null, array $packages = []): ?array
     {
         $origin = $this->geocode($originAddr);
         $dest = $this->geocode($destAddr);
@@ -38,24 +38,84 @@ class ShipmentPricingService
         $rate = $rates[$serviceType] ?? [];
         $base = (float) ($rate['base'] ?? 0);
         $kmRate = (float) ($rate['per_km'] ?? 0) ?: (float) ($cfg->per_km ?? 0);
+        $perLb = (float) ($rate['per_lb'] ?? 0);
 
         $kmPrice = $base + $km * $kmRate;
 
+        // Peso facturable: por bulto se cobra el mayor entre peso real y
+        // peso dimensional (L×W×H ÷ dim_divisor), igual que el calculador
+        // del admin. Se multiplica por la tarifa per_lb del servicio.
+        $billableLb = $this->billableWeightLb($packages, $weight, $weightUnit, $cfg);
+        $weightPrice = $billableLb * $perLb;
+        $price = $kmPrice + $weightPrice;
+
         $sur = $cfg->surcharges[$deliveryMode] ?? $cfg->surcharges['standard'] ?? null;
         $surcharge = 0.0;
-        if ($sur && $kmPrice > 0) {
+        if ($sur && $price > 0) {
             $surcharge = ($sur['type'] ?? 'percent') === 'fixed'
                 ? (float) ($sur['value'] ?? 0)
-                : $kmPrice * (float) ($sur['value'] ?? 0) / 100;
+                : $price * (float) ($sur['value'] ?? 0) / 100;
         }
 
         return [
             'km' => round($km, 2),
-            'amount' => round($kmPrice + $surcharge, 2),
+            'amount' => round($price + $surcharge, 2),
             'base' => $base,
             'km_rate' => $kmRate,
+            'per_lb' => $perLb,
+            'weight_lb' => round($billableLb, 2),
+            'weight_price' => round($weightPrice, 2),
             'surcharge' => round($surcharge, 2),
         ];
+    }
+
+    /**
+     * Peso facturable total en libras. Usa los bultos (packages) si vienen;
+     * si no, el peso suelto del envío. Por bulto: max(peso real, dim/166).
+     */
+    private function billableWeightLb(array $packages, $weight, ?string $weightUnit, PricingConfig $cfg): float
+    {
+        $toLb = fn ($v, $u) => (float) $v * (($u ?? 'kg') === 'lb' ? 1 : 2.20462);
+        $divisor = (float) ($cfg->dim_divisor ?? 166);
+        if ($divisor <= 0) {
+            $divisor = 166;
+        }
+
+        $items = [];
+        foreach ($packages as $p) {
+            if (! is_array($p)) {
+                continue;
+            }
+            $w = $p['weight'] ?? null;
+            $l = $p['length_cm'] ?? null;
+            $wd = $p['width_cm'] ?? null;
+            $h = $p['height_cm'] ?? null;
+            if ($w === null && (! $l || ! $wd || ! $h)) {
+                continue;
+            }
+            $items[] = [
+                'w' => $w !== null ? (float) $w : null,
+                'u' => $p['weight_unit'] ?? 'kg',
+                'l' => $l !== null ? (float) $l : null,
+                'wd' => $wd !== null ? (float) $wd : null,
+                'h' => $h !== null ? (float) $h : null,
+            ];
+        }
+        if (! $items && $weight !== null) {
+            $items[] = ['w' => (float) $weight, 'u' => $weightUnit ?? 'kg', 'l' => null, 'wd' => null, 'h' => null];
+        }
+
+        $total = 0.0;
+        foreach ($items as $it) {
+            $actual = $it['w'] !== null ? $toLb($it['w'], $it['u']) : 0.0;
+            $dim = 0.0;
+            if ($it['l'] && $it['wd'] && $it['h']) {
+                $dim = (($it['l'] / 2.54) * ($it['wd'] / 2.54) * ($it['h'] / 2.54)) / $divisor;
+            }
+            $total += max($actual, $dim);
+        }
+
+        return $total;
     }
 
     /** Dirección "calle, ciudad, país" -> ['lat'=>x,'lng'=>y] o null. */

@@ -110,6 +110,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Pricing / calculation config
     Route::get('/pricing-config', [PricingConfigController::class, 'show']);
+    Route::post('/pricing-config/quote', [PricingConfigController::class, 'quote']);
     Route::put('/pricing-config', [PricingConfigController::class, 'update'])->middleware('permission:pricing.edit');
 
     // Address Management Routes
