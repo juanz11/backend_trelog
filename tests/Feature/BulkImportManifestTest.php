@@ -32,6 +32,8 @@ class BulkImportManifestTest extends TestCase
         $this->ops = User::factory()->create();
         $this->ops->givePermissionTo(['manifests.view', 'manifests.manage', 'dispatch.manage']);
         $this->client = User::factory()->create();
+        $company = \App\Models\Company::create(['name' => 'Corp SRL', 'owner_user_id' => $this->client->id, 'status' => 'active']);
+        \App\Models\CompanyMember::create(['company_id' => $company->id, 'user_id' => $this->client->id, 'role' => 'executive', 'status' => 'active']);
     }
 
     private function shipment(?int $batchId, string $tracking): Shipment
@@ -136,5 +138,19 @@ class BulkImportManifestTest extends TestCase
         Mail::fake();
         $this->shipment(null, 'LOCAL-9');
         Mail::assertSent(ShipmentStatusMail::class, fn ($m) => $m->event === 'confirmed');
+    }
+
+    public function test_iniciar_ruta_marca_mercancia_recibida(): void
+    {
+        Mail::fake();
+        $b = $this->batch(3);
+        Sanctum::actingAs($this->ops);
+        $m = $this->postJson("/api/bulk-imports/{$b->id}/manifest")->assertCreated()->json();
+
+        $manifest = \App\Models\Manifest::findOrFail($m['id']);
+        $manifest->update(['status' => \App\Models\Manifest::STATUS_ASIGNADO]);
+        app(\App\Services\ManifestService::class)->startRoute($manifest);
+
+        $this->assertSame(['picked_up'], Shipment::where('bulk_import_id', $b->id)->pluck('status')->unique()->values()->all());
     }
 }

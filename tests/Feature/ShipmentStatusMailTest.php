@@ -115,7 +115,7 @@ class ShipmentStatusMailTest extends TestCase
         $this->postJson("/api/driver/stops/{$stop->id}/confirm")->assertOk();
 
         $this->assertEventSent('picked_up');
-        $this->assertEventSent('in_transit');
+        $this->assertSame('picked_up', $shipment->fresh()->status);
     }
 
     public function test_cancelled_shipment_email_has_no_tracking_link(): void

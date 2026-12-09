@@ -260,6 +260,14 @@ class ManifestService
             'started_at' => now(),
         ]);
 
+        // Sincronía: al salir a ruta el chofer ya tiene la mercancía → "Mercancía recibida" para el cliente.
+        $manifest->details()->whereNotNull('shipment_id')->with('shipment')->get()
+            ->each(function (ManifestDetail $detail) {
+                if ($detail->shipment && in_array((string) $detail->shipment->status, ['pending', 'assigned'], true)) {
+                    $detail->shipment->update(['status' => 'picked_up']);
+                }
+            });
+
         return $manifest->fresh();
     }
 
