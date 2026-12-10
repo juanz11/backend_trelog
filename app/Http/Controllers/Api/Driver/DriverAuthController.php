@@ -9,6 +9,7 @@ use App\Models\Role;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class DriverAuthController extends Controller
@@ -63,6 +64,11 @@ class DriverAuthController extends Controller
         ]);
 
         $identifier = $validated['driver_id'] ?? $validated['email'] ?? null;
+
+        Log::info('driver login attempt', [
+            'identifier' => $identifier,
+            'password_len' => strlen((string) $validated['password']),
+        ]);
 
         if (! $identifier) {
             throw ValidationException::withMessages([
