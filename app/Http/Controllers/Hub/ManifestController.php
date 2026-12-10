@@ -7,7 +7,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Manifest;
 use App\Models\ManifestAdjustment;
 use App\Models\ManifestHubScan;
+use App\Models\Shipment;
 use App\Services\HubManifestService;
+use App\Services\ShipmentDispatchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -96,6 +98,48 @@ class ManifestController extends Controller
         return response()->json([
             'manifest' => $manifest->toApi(),
             'conciliacion' => $this->service->reconciliation($manifest),
+        ]);
+    }
+
+    /**
+     * Confirmación de entrega desde el hub: escanea la etiqueta del paquete
+     * (código de barras o URL del QR) y marca el envío como delivered.
+     * Solo aplica a paquetes que pertenecen a este manifiesto y que aún
+     * no estén cerrados.
+     */
+    public function deliverScan(Request $request, Manifest $manifest): JsonResponse
+    {
+        $data = $request->validate(['code' => ['required', 'string', 'max:500']]);
+
+        if (! $manifest->hub_dispatched_at) {
+            return response()->json(['message' => 'El manifiesto aún no ha sido despachado del hub.'], 422);
+        }
+
+        $code = trim($data['code']);
+        if (preg_match('/[?&]code=([^&]+)/i', $code, $m)) {
+            $code = urldecode($m[1]);
+        }
+        $code = strtoupper($code);
+
+        $detail = $manifest->details()->where('tracking_code', $code)->first();
+        $shipment = $detail?->shipment;
+        if (! $shipment) {
+            return response()->json(['message' => 'Ese código no pertenece a este manifiesto.'], 404);
+        }
+
+        if (in_array($shipment->status, ShipmentDispatchService::CLOSED_STATUSES, true)) {
+            return response()->json([
+                'message' => 'El envío ya está cerrado ('.$shipment->status.').',
+                'shipment' => $shipment,
+            ], 422);
+        }
+
+        $shipment = app(ShipmentDispatchService::class)
+            ->applyStatus($shipment, 'delivered', 'Entrega confirmada por escaneo en hub');
+
+        return response()->json([
+            'shipment' => $shipment,
+            'message' => 'Entrega confirmada: '.$code,
         ]);
     }
 
