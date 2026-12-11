@@ -33,12 +33,20 @@ class PricingConfigController extends Controller
             'packages.*.length_cm' => 'nullable|numeric|min:0',
             'packages.*.width_cm' => 'nullable|numeric|min:0',
             'packages.*.height_cm' => 'nullable|numeric|min:0',
+            'origin_lat' => 'nullable|numeric|between:-90,90',
+            'origin_lng' => 'nullable|numeric|between:-180,180',
+            'dest_lat' => 'nullable|numeric|between:-90,90',
+            'dest_lng' => 'nullable|numeric|between:-180,180',
         ]);
 
         $quote = app(ShipmentPricingService::class)->quote(
             $data['origin'], $data['destination'],
             $data['service_type'] ?? null, $data['delivery_mode'] ?? null,
-            $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? []
+            $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? [],
+            isset($data['origin_lat'], $data['origin_lng']) ? (float) $data['origin_lat'] : null,
+            isset($data['origin_lng']) ? (float) $data['origin_lng'] : null,
+            isset($data['dest_lat']) ? (float) $data['dest_lat'] : null,
+            isset($data['dest_lng']) ? (float) $data['dest_lng'] : null,
         );
 
         if (! $quote) {

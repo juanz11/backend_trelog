@@ -20,10 +20,14 @@ class ShipmentPricingService
     /**
      * @return array{km:float,amount:float,base:float,km_rate:float,per_lb:float,weight_lb:float,weight_price:float,surcharge:float}|null
      */
-    public function quote(?string $originAddr, ?string $destAddr, ?string $serviceType, ?string $deliveryMode, $weight = null, ?string $weightUnit = null, array $packages = []): ?array
+    public function quote(?string $originAddr, ?string $destAddr, ?string $serviceType, ?string $deliveryMode, $weight = null, ?string $weightUnit = null, array $packages = [], ?float $originLat = null, ?float $originLng = null, ?float $destLat = null, ?float $destLng = null): ?array
     {
-        $origin = $this->geocode($originAddr);
-        $dest = $this->geocode($destAddr);
+        $origin = ($originLat !== null && $originLng !== null)
+            ? ['lat' => $originLat, 'lng' => $originLng]
+            : $this->geocode($originAddr);
+        $dest = ($destLat !== null && $destLng !== null)
+            ? ['lat' => $destLat, 'lng' => $destLng]
+            : $this->geocode($destAddr);
         if (! $origin || ! $dest) {
             return null;
         }
@@ -126,6 +130,28 @@ class ShipmentPricingService
             return null;
         }
 
+        // Google Places devuelve formatos redundantes tipo
+        // "Valencia, Carabobo, Venezuela, Valencia, VE" que Nominatim no
+        // entiende — se reintenta con los últimos componentes ("Valencia, VE").
+        $parts = array_values(array_filter(array_map('trim', explode(',', $address))));
+        $queries = [$address];
+        if (count($parts) > 2) {
+            $queries[] = implode(', ', array_slice($parts, -2));
+        }
+
+        foreach (array_unique($queries) as $q) {
+            $hit = $this->geocodeQuery($q);
+            if ($hit) {
+                return $hit;
+            }
+        }
+
+        return null;
+    }
+
+    /** Geocodifica una consulta simple: Google → Nominatim, con cache. */
+    private function geocodeQuery(string $address): ?array
+    {
         $cacheKey = 'srv-geocode:'.md5(mb_strtolower($address));
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
@@ -160,7 +186,6 @@ class ShipmentPricingService
                     'q' => $address,
                     'format' => 'json',
                     'limit' => 1,
-                    'countrycodes' => 'do',
                 ]);
             $hit = $res->json()[0] ?? null;
             if ($hit) {
@@ -207,6 +232,21 @@ class ShipmentPricingService
         } catch (\Throwable) {
         }
 
-        return null;
+        // Sin ruta por calles (p. ej. internacional sin conexión vial en
+        // OSM): estimación por distancia en línea recta × factor de vía.
+        return $this->estimateKm($from, $to);
+    }
+
+    /** Distancia estimada: gran círculo × 1.35 (factor típico de carretera). */
+    private function estimateKm(array $from, array $to): float
+    {
+        $r = 6371.0;
+        $dLat = deg2rad($to['lat'] - $from['lat']);
+        $dLng = deg2rad($to['lng'] - $from['lng']);
+        $a = sin($dLat / 2) ** 2
+            + cos(deg2rad($from['lat'])) * cos(deg2rad($to['lat'])) * sin($dLng / 2) ** 2;
+        $straight = $r * 2 * atan2(sqrt($a), sqrt(1 - $a));
+
+        return round($straight * 1.35, 2);
     }
 }
