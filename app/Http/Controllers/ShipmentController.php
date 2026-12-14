@@ -155,6 +155,10 @@ class ShipmentController extends Controller
             'charge_to_account' => 'nullable|string|max:255',
             'amount' => 'nullable|numeric|min:0',
             'distance_km' => 'nullable|numeric|min:0',
+            'origin_lat' => 'nullable|numeric|between:-90,90',
+            'origin_lng' => 'nullable|numeric|between:-180,180',
+            'dest_lat' => 'nullable|numeric|between:-90,90',
+            'dest_lng' => 'nullable|numeric|between:-180,180',
             'prohibited_accepted' => 'required|accepted',
             'prohibited_document_id' => 'required|integer|exists:legal_documents,id',
             'bulk_import_id' => 'nullable|integer|exists:bulk_imports,id',
@@ -215,8 +219,13 @@ class ShipmentController extends Controller
         $quote = app(ShipmentPricingService::class)->quote(
             $originAddr, $destAddr,
             $data['service_type'] ?? null, $data['delivery_mode'] ?? null,
-            $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? []
+            $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? [],
+            isset($data['origin_lat'], $data['origin_lng']) ? (float) $data['origin_lat'] : null,
+            isset($data['origin_lat'], $data['origin_lng']) ? (float) $data['origin_lng'] : null,
+            isset($data['dest_lat'], $data['dest_lng']) ? (float) $data['dest_lat'] : null,
+            isset($data['dest_lat'], $data['dest_lng']) ? (float) $data['dest_lng'] : null,
         );
+        unset($data['origin_lat'], $data['origin_lng'], $data['dest_lat'], $data['dest_lng']);
         if ($quote) {
             $data['amount'] = $quote['amount'];
             $data['distance_km'] = $quote['km'];

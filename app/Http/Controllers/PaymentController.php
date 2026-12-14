@@ -5,14 +5,29 @@ namespace App\Http\Controllers;
 use App\Services\ShipmentPricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Stripe\Stripe;
 use Stripe\PaymentIntent;
 
 class PaymentController extends Controller
 {
-    public function __construct()
+    /**
+     * Configura la API key de Stripe. Devuelve false si la librería no está
+     * instalada en el servidor (falta `composer install`) o no hay key.
+     */
+    private static function stripeReady(): bool
     {
+        if (! class_exists(Stripe::class)) {
+            Log::error('stripe/stripe-php no está instalado: ejecuta composer install en el servidor.');
+
+            return false;
+        }
+        if (! config('services.stripe.secret')) {
+            return false;
+        }
         Stripe::setApiKey(config('services.stripe.secret'));
+
+        return true;
     }
 
     /**
@@ -37,10 +52,14 @@ class PaymentController extends Controller
             'packages.*.width_cm' => 'nullable|numeric|min:0',
             'packages.*.height_cm' => 'nullable|numeric|min:0',
             'currency' => 'nullable|string|size:3',
+            'origin_lat' => 'nullable|numeric|between:-90,90',
+            'origin_lng' => 'nullable|numeric|between:-180,180',
+            'dest_lat' => 'nullable|numeric|between:-90,90',
+            'dest_lng' => 'nullable|numeric|between:-180,180',
         ]);
 
-        if (! config('services.stripe.secret')) {
-            return response()->json(['message' => 'Pagos con tarjeta no configurados.'], 503);
+        if (! self::stripeReady()) {
+            return response()->json(['message' => 'Los pagos con tarjeta no están disponibles en este momento. Usa otro método de pago.'], 503);
         }
 
         // Si llega la ruta, el monto lo calcula el SERVIDOR con la tarifa
@@ -51,7 +70,11 @@ class PaymentController extends Controller
             $quote = app(ShipmentPricingService::class)->quote(
                 $data['origin'], $data['destination'],
                 $data['service_type'] ?? null, $data['delivery_mode'] ?? null,
-                $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? []
+                $data['weight'] ?? null, $data['weight_unit'] ?? null, $data['packages'] ?? [],
+                isset($data['origin_lat'], $data['origin_lng']) ? (float) $data['origin_lat'] : null,
+                isset($data['origin_lat'], $data['origin_lng']) ? (float) $data['origin_lng'] : null,
+                isset($data['dest_lat'], $data['dest_lng']) ? (float) $data['dest_lat'] : null,
+                isset($data['dest_lat'], $data['dest_lng']) ? (float) $data['dest_lng'] : null,
             );
             if (! $quote) {
                 return response()->json([
@@ -92,6 +115,10 @@ class PaymentController extends Controller
      */
     public static function verifiedCharge(string $intentId, float $expectedAmount): array
     {
+        if (! self::stripeReady()) {
+            return ['ok' => false, 'message' => 'No se pudo verificar el pago con tarjeta en este momento.'];
+        }
+
         $intent = PaymentIntent::retrieve($intentId);
 
         if ($intent->status !== 'succeeded') {
