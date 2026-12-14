@@ -106,6 +106,11 @@ class Manifest extends Model
         return $this->hasMany(ManifestAdjustment::class)->latest();
     }
 
+    public function compartments(): HasMany
+    {
+        return $this->hasMany(Compartment::class);
+    }
+
     public function progress(): float
     {
         $total = $this->details->count();

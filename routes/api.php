@@ -16,6 +16,9 @@ use App\Http\Controllers\AddressController;
 use App\Http\Controllers\SupportController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\CompanyVehicleController;
+use App\Http\Controllers\AccessCodeController;
+use App\Http\Controllers\CompartmentController;
+use App\Http\Controllers\StationController;
 use App\Http\Controllers\BulkImportController;
 use App\Http\Controllers\LiveTrackingController;
 use App\Http\Controllers\DocumentController;
@@ -92,6 +95,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/{companyVehicle}', [CompanyVehicleController::class, 'update']);
         Route::delete('/{companyVehicle}', [CompanyVehicleController::class, 'destroy']);
     });
+    Route::prefix('stations')->middleware('permission:drivers.manage')->group(function () {
+        Route::get('/', [StationController::class, 'index']);
+        Route::post('/', [StationController::class, 'store']);
+        Route::put('/{station}', [StationController::class, 'update']);
+        Route::delete('/{station}', [StationController::class, 'destroy']);
+        Route::post('/{station}/compartments', [CompartmentController::class, 'store']);
+    });
+    Route::put('/compartments/{compartment}', [CompartmentController::class, 'update'])->middleware('permission:drivers.manage');
+    Route::delete('/compartments/{compartment}', [CompartmentController::class, 'destroy'])->middleware('permission:drivers.manage');
+    Route::post('/compartments/{compartment}/access-codes', [AccessCodeController::class, 'store'])->middleware('permission:drivers.manage');
     Route::get('/documents/pending', [DocumentController::class, 'pending'])->middleware('permission:drivers.manage');
     Route::post('/documents/{document}/review', [DocumentController::class, 'review'])->middleware('permission:drivers.manage');
     Route::get('/incidents', [IncidentAdminController::class, 'index'])->middleware('permission:incidents.view');
@@ -343,6 +356,7 @@ Route::prefix('driver')->group(function () {
     Route::middleware(['auth:sanctum', 'driver'])->group(function () {
         Route::get('/me', [DriverAuthController::class, 'me']);
         Route::post('/logout', [DriverAuthController::class, 'logout']);
+        Route::post('/access-codes/verify', [AccessCodeController::class, 'verify']);
         Route::post('/device-token', [DeviceTokenController::class, 'store']);
         Route::delete('/device-token', [DeviceTokenController::class, 'destroy']);
         Route::post('/location', [LocationController::class, 'store']);

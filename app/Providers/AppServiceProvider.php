@@ -2,11 +2,17 @@
 
 namespace App\Providers;
 
+use App\Models\Compartment;
+use App\Models\Manifest;
 use App\Models\Quote;
 use App\Models\Shipment;
+use App\Models\Station;
 use App\Models\SupportTicket;
 use App\Models\User;
+use App\Observers\CompartmentObserver;
+use App\Observers\ManifestObserver;
 use App\Observers\ShipmentObserver;
+use App\Observers\StationObserver;
 use App\Policies\QuotePolicy;
 use App\Policies\ShipmentPolicy;
 use App\Policies\SupportTicketPolicy;
@@ -35,5 +41,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(User::class, UserPolicy::class);
 
         Shipment::observe(ShipmentObserver::class);
+        Compartment::observe(CompartmentObserver::class);
+        Station::observe(StationObserver::class);
+        Manifest::observe(ManifestObserver::class);
     }
 }

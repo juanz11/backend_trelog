@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Compartment;
 use App\Models\DriverAlert;
 use App\Models\Quote;
 use App\Models\Shipment;
@@ -61,6 +62,22 @@ class AlertController extends Controller
                 'reference' => $shipment->tracking_number ?? 'ENV-'.$shipment->id,
                 'link' => '/shipments/'.$shipment->id,
                 'created_at' => $shipment->created_at,
+            ];
+        }
+
+        $blockedCompartments = Compartment::with('station:id,code,name,hub')
+            ->where('status', Compartment::STATUS_SECURITY_BLOCKED)
+            ->get();
+
+        foreach ($blockedCompartments as $comp) {
+            $alerts[] = [
+                'type' => 'critical',
+                'title' => 'Compartimento bloqueado por seguridad',
+                'message' => ($comp->station ? "{$comp->station->code} · " : '')
+                    . "{$comp->label}: " . ($comp->blocked_reason ?? 'Bloqueo de seguridad'),
+                'reference' => ($comp->station?->code ?? 'ST') . "-{$comp->label}",
+                'link' => '/stations',
+                'created_at' => $comp->updated_at,
             ];
         }
 
