@@ -383,6 +383,7 @@ PROMPT;
         $data = $request->validate([
             'shipment_ids' => 'nullable|array',
             'shipment_ids.*' => 'integer',
+            'ruta' => 'nullable|in:'.implode(',', Manifest::ROUTES),
         ]);
 
         $closed = [Manifest::STATUS_COMPLETADO, Manifest::STATUS_COMPLETADO_CON_INCIDENCIAS, Manifest::STATUS_TRANSFERIDO];
@@ -407,7 +408,8 @@ PROMPT;
             $shipments->map(fn (Shipment $s) => ['tracking_code' => $s->tracking_number, 'shipment_id' => $s->id])->all(),
             $request->user(),
             null,
-            $prefix.$n
+            $prefix.$n,
+            $data['ruta'] ?? null
         );
 
         return response()->json($manifest->toApi(), 201);

@@ -37,6 +37,7 @@ class HubManifestService
     public function scan(Manifest $manifest, string $code, string $phase, ?User $scanner, array $meta = []): ManifestHubScan
     {
         $this->assertNotFinal($manifest);
+        $this->assertHubRoute($manifest);
         $phases = [
             ManifestHubScan::PHASE_IN,
             ManifestHubScan::PHASE_OUT,
@@ -172,6 +173,7 @@ class HubManifestService
     public function receive(Manifest $manifest): Manifest
     {
         $this->assertNotFinal($manifest);
+        $this->assertHubRoute($manifest);
         $manifest->update(['hub_received_at' => now()]);
         $this->advanceShipments($manifest, 'in_hub');
 
@@ -185,6 +187,7 @@ class HubManifestService
     public function dispatch(Manifest $manifest): Manifest
     {
         $this->assertNotFinal($manifest);
+        $this->assertHubRoute($manifest);
         if (! $manifest->hub_received_at) {
             throw new ManifestException('HUB_NO_RECIBIDO', 'Primero registra la recepción del manifiesto en hub');
         }
@@ -297,6 +300,13 @@ class HubManifestService
         ]);
 
         return $adjustment->fresh();
+    }
+
+    private function assertHubRoute(Manifest $manifest): void
+    {
+        if ($manifest->route_type === Manifest::ROUTE_DIRECT) {
+            throw new ManifestException('RUTA_DIRECTA', 'Este manifiesto es de entrega directa y no pasa por el hub');
+        }
     }
 
     private function assertNotFinal(Manifest $manifest): void

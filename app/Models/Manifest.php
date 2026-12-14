@@ -17,6 +17,10 @@ class Manifest extends Model
     public const STATUS_COMPLETADO_CON_INCIDENCIAS = 'COMPLETADO_CON_INCIDENCIAS';
     public const STATUS_TRANSFERIDO = 'TRANSFERIDO';
 
+    public const ROUTE_HUB = 'hub';
+    public const ROUTE_DIRECT = 'directo';
+    public const ROUTES = [self::ROUTE_HUB, self::ROUTE_DIRECT];
+
     public const STATUSES = [
         self::STATUS_CREADO,
         self::STATUS_ASIGNADO,
@@ -28,7 +32,7 @@ class Manifest extends Model
     ];
 
     protected $fillable = [
-        'code', 'status', 'driver_id', 'vehicle_id', 'origin_manifest_id', 'bulk_import_id',
+        'code', 'status', 'driver_id', 'vehicle_id', 'origin_manifest_id', 'bulk_import_id', 'route_type',
         'created_by', 'assignment_rejection_reason', 'roadside_assistance_pending',
         'started_at', 'closed_at', 'handover_closed_at', 'handover_discrepancies',
         'hub_received_at', 'hub_dispatched_at',
@@ -141,6 +145,7 @@ class Manifest extends Model
             'vehiculoId' => $this->vehicle_id,
             'idManifiestoOrigen' => $this->origin_manifest_id,
             'tipo' => $this->bulk_import_id ? 'masivo' : 'local',
+            'ruta' => $this->route_type ?: self::ROUTE_HUB,
             'cargaMasiva' => $this->bulkImport ? [
                 'id' => $this->bulkImport->id,
                 'archivo' => $this->bulkImport->filename,

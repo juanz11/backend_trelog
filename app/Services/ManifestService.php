@@ -82,9 +82,9 @@ class ManifestService
     /**
      * stops: [{tracking_code, shipment_id?}] en orden de visita.
      */
-    public function create(array $stops, ?User $creator, ?int $originId = null, ?string $code = null): Manifest
+    public function create(array $stops, ?User $creator, ?int $originId = null, ?string $code = null, ?string $routeType = null): Manifest
     {
-        return DB::transaction(function () use ($stops, $creator, $originId, $code) {
+        return DB::transaction(function () use ($stops, $creator, $originId, $code, $routeType) {
             // No permitir la misma guía en dos manifiestos abiertos a la vez.
             $closed = [Manifest::STATUS_COMPLETADO, Manifest::STATUS_COMPLETADO_CON_INCIDENCIAS, Manifest::STATUS_TRANSFERIDO];
             $trackings = array_map(fn ($s) => trim($s['tracking_code']), array_values($stops));
@@ -127,6 +127,7 @@ class ManifestService
                 'created_by' => $creator?->id,
                 'origin_manifest_id' => $originId,
                 'bulk_import_id' => $this->bulkImportFor($stops),
+                'route_type' => in_array($routeType, Manifest::ROUTES, true) ? $routeType : Manifest::ROUTE_HUB,
             ]);
 
             foreach (array_values($stops) as $i => $stop) {

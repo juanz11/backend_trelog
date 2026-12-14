@@ -31,13 +31,15 @@ class ManifestController extends Controller
             'stops.*.tracking_code' => ['required', 'string', 'max:100'],
             'stops.*.shipment_id' => ['nullable', 'integer', 'exists:shipments,id'],
             'origin_manifest_id' => ['nullable', 'integer', 'exists:manifests,id'],
+            'ruta' => ['nullable', 'in:'.implode(',', Manifest::ROUTES)],
         ]);
 
         $manifest = $this->service->create(
             $data['stops'],
             $request->user(),
             $data['origin_manifest_id'] ?? null,
-            $data['codigo'] ?? null
+            $data['codigo'] ?? null,
+            $data['ruta'] ?? null
         );
 
         return response()->json($manifest->toApi(), 201);

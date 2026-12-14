@@ -140,6 +140,44 @@ class BulkImportManifestTest extends TestCase
         Mail::assertSent(ShipmentStatusMail::class, fn ($m) => $m->event === 'confirmed');
     }
 
+    public function test_ruta_directa_se_guarda_y_el_hub_la_rechaza(): void
+    {
+        $b = $this->batch(2);
+        Sanctum::actingAs($this->ops);
+
+        $m = $this->postJson("/api/bulk-imports/{$b->id}/manifest", ['ruta' => 'directo'])->assertCreated()->json();
+        $this->assertSame('directo', $m['ruta']);
+
+        $local = $this->shipment(null, 'LOC-HUB-1');
+        $h = $this->postJson('/api/manifests', ['stops' => [['tracking_code' => $local->tracking_number, 'shipment_id' => $local->id]]])
+            ->assertCreated()->json();
+        $this->assertSame('hub', $h['ruta']);
+
+        $this->postJson('/api/manifests', ['ruta' => 'avion', 'stops' => [['tracking_code' => 'X-1']]])->assertStatus(422);
+
+        $this->expectException(\App\Exceptions\ManifestException::class);
+        app(\App\Services\HubManifestService::class)->receive(\App\Models\Manifest::findOrFail($m['id']));
+    }
+
+    public function test_aviso_operations_cuenta_envios_sin_manifiesto(): void
+    {
+        $this->batch(3);
+        $local = $this->shipment(null, 'LOC-NEW-1');
+        $this->shipment(null, 'LOC-NEW-2');
+        Sanctum::actingAs($this->ops);
+
+        $r = $this->getJson('/api/shipments/unmanifested-count')->assertOk()->json();
+        $this->assertSame(5, $r['count']);
+        $this->assertSame(2, $r['local']);
+        $this->assertSame(3, $r['masivo']);
+
+        $this->postJson('/api/manifests', ['stops' => [['tracking_code' => $local->tracking_number, 'shipment_id' => $local->id]]])->assertCreated();
+        $this->assertSame(4, $this->getJson('/api/shipments/unmanifested-count')->json('count'));
+
+        Sanctum::actingAs($this->client);
+        $this->getJson('/api/shipments/unmanifested-count')->assertForbidden();
+    }
+
     public function test_iniciar_ruta_marca_mercancia_recibida(): void
     {
         Mail::fake();

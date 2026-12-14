@@ -70,6 +70,35 @@ class ShipmentController extends Controller
         return response()->json($shipments);
     }
 
+    /**
+     * Aviso para Operations: envíos nuevos que todavía no están en ningún
+     * manifiesto (hay que programar su recogida).
+     */
+    public function unmanifestedCount(): JsonResponse
+    {
+        $query = Shipment::query()
+            ->whereNotIn('status', ['delivered', 'entregado', 'entregada', 'cancelled', 'cancelado', 'cancel_requested', 'returned', 'devuelto'])
+            ->whereDoesntHave('manifestDetail');
+
+        $latest = (clone $query)->with('client:id,name')->latest()->limit(5)
+            ->get(['id', 'tracking_number', 'user_id', 'destination', 'recipient_city', 'bulk_import_id', 'created_at'])
+            ->map(fn (Shipment $s) => [
+                'id' => $s->id,
+                'tracking' => $s->tracking_number,
+                'cliente' => $s->client?->name,
+                'destino' => $s->recipient_city ?: $s->destination,
+                'masivo' => (bool) $s->bulk_import_id,
+                'fecha' => $s->created_at?->toISOString(),
+            ]);
+
+        return response()->json([
+            'count' => (clone $query)->count(),
+            'local' => (clone $query)->whereNull('bulk_import_id')->count(),
+            'masivo' => (clone $query)->whereNotNull('bulk_import_id')->count(),
+            'latest' => $latest,
+        ]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $this->authorize('create', Shipment::class);

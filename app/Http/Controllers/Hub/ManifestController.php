@@ -25,6 +25,7 @@ class ManifestController extends Controller
     public function index(): JsonResponse
     {
         $manifests = Manifest::with(['details', 'transferRequests'])
+            ->where('route_type', '<>', Manifest::ROUTE_DIRECT)
             ->orderByDesc('created_at')
             ->get();
 

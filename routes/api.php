@@ -215,6 +215,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/requests/list', [ShipmentRequestController::class, 'index'])->middleware('permission:dispatch.manage');
         Route::get('/requests/pending-count', [ShipmentRequestController::class, 'pendingCount'])->middleware('permission:dispatch.manage');
         Route::get('/returns/pending-count', [ShipmentController::class, 'returnsPendingCount']);
+        Route::get('/unmanifested-count', [ShipmentController::class, 'unmanifestedCount'])->middleware('permission:manifests.view');
         Route::patch('/requests/{shipmentRequest}', [ShipmentRequestController::class, 'updateStatus'])->middleware('permission:dispatch.manage');
 
         Route::get('/', [ShipmentController::class, 'index']);
@@ -299,7 +300,7 @@ Route::prefix('app')->group(function () {
     // Public tracking: status, receiver name and dates — no photos,
     // signatures or locations.
     Route::get('/shipments/track/{tracking_number}', function ($tracking) {
-        $s = \App\Models\Shipment::with('manifestDetail', 'stop')->where('tracking_number', $tracking)->first();
+        $s = \App\Models\Shipment::with('manifestDetail.manifest', 'stop')->where('tracking_number', $tracking)->first();
         if (!$s) {
             return response()->json(['success' => false, 'message' => 'not_found'], 404);
         }
@@ -312,6 +313,7 @@ Route::prefix('app')->group(function () {
                 'updated_at' => $s->updated_at,
                 'delivered_at' => $s->delivered_at ?? $s->manifestDetail?->visited_at,
                 'received_by' => $s->stop?->received_by,
+                'route_type' => $s->manifestDetail?->manifest?->route_type,
             ],
         ]);
     })->middleware('throttle:60,1');
