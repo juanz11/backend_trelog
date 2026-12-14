@@ -89,7 +89,12 @@ class ManifestService
             $closed = [Manifest::STATUS_COMPLETADO, Manifest::STATUS_COMPLETADO_CON_INCIDENCIAS, Manifest::STATUS_TRANSFERIDO];
             $trackings = array_map(fn ($s) => trim($s['tracking_code']), array_values($stops));
             $busy = ManifestDetail::whereIn('tracking_code', $trackings)
-                ->whereHas('manifest', fn ($q) => $q->whereNotIn('status', $closed))
+                ->whereHas('manifest', function ($q) use ($closed, $originId) {
+                    $q->whereNotIn('status', $closed);
+                    if ($originId) {
+                        $q->where('id', '!=', $originId);
+                    }
+                })
                 ->pluck('tracking_code')
                 ->all();
 
@@ -118,6 +123,18 @@ class ManifestService
                 abort(422, json_encode([
                     'message' => 'Una o más guías ya fueron entregadas o canceladas y no pueden re-manifestarse.',
                     'finalizadas' => array_values($done),
+                ]));
+            }
+
+            $rejectedPay = Shipment::whereIn('tracking_number', $trackings)
+                ->where('payment_status', 'rejected')
+                ->pluck('tracking_number')
+                ->all();
+
+            if ($rejectedPay) {
+                abort(422, json_encode([
+                    'message' => 'Una o más guías tienen el pago rechazado y no pueden manifestarse.',
+                    'rechazadas' => array_values($rejectedPay),
                 ]));
             }
 
@@ -174,6 +191,18 @@ class ManifestService
                 abort(422, json_encode([
                     'message' => 'Una o más guías ya fueron entregadas o canceladas y no pueden re-manifestarse.',
                     'finalizadas' => array_values($done),
+                ]));
+            }
+
+            $rejectedPay = Shipment::whereIn('tracking_number', $trackings)
+                ->where('payment_status', 'rejected')
+                ->pluck('tracking_number')
+                ->all();
+
+            if ($rejectedPay) {
+                abort(422, json_encode([
+                    'message' => 'Una o más guías tienen el pago rechazado y no pueden manifestarse.',
+                    'rechazadas' => array_values($rejectedPay),
                 ]));
             }
 
@@ -450,6 +479,7 @@ class ManifestService
     public function autoCloseIfResolved(Manifest $manifest): void
     {
         if (! in_array($manifest->status, [
+            Manifest::STATUS_CREADO,
             Manifest::STATUS_ASIGNADO,
             Manifest::STATUS_EN_RUTA,
         ], true)) {
@@ -577,7 +607,8 @@ class ManifestService
                     ])->all(),
                 $reviewer,
                 $manifest->id,
-                "{$manifest->code}-D{$derivados}"
+                "{$manifest->code}-D{$derivados}",
+                $manifest->route_type
             );
             $derivado->update([
                 'status' => Manifest::STATUS_ASIGNADO,

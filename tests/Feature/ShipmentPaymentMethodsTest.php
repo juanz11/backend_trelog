@@ -272,4 +272,32 @@ class ShipmentPaymentMethodsTest extends TestCase
 
         $this->postJson('/api/payments/paypal/order', ['amount' => 10])->assertStatus(503);
     }
+
+    public function test_envio_con_pago_rechazado_no_se_cuenta_ni_se_manifiesta(): void
+    {
+        $ops = User::factory()->create();
+        foreach (['manifests.view', 'manifests.manage'] as $name) {
+            Permission::firstOrCreate(['name' => $name], ['display_name' => $name, 'description' => $name, 'module' => 'manifests']);
+        }
+        $ops->givePermissionTo(['manifests.view', 'manifests.manage']);
+
+        $rejected = Shipment::create([
+            'user_id' => $this->user->id,
+            'tracking_number' => 'TR3-PAY-REJ',
+            'origin' => 'Santo Domingo',
+            'destination' => 'Santiago',
+            'status' => 'pending',
+            'payment_method' => 'transfer',
+            'payment_status' => 'rejected',
+        ]);
+
+        Sanctum::actingAs($ops);
+        $this->getJson('/api/shipments/unmanifested-count')
+            ->assertOk()
+            ->assertJsonPath('count', 0);
+
+        $this->postJson('/api/manifests', [
+            'stops' => [['tracking_code' => $rejected->tracking_number, 'shipment_id' => $rejected->id]],
+        ])->assertStatus(422);
+    }
 }

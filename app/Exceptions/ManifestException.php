@@ -23,6 +23,6 @@ class ManifestException extends Exception
         return response()->json([
             'message' => $this->getMessage(),
             'code' => $this->errorCode,
-        ], 422);
+        ], $this->errorCode === 'SIN_PERMISO' ? 403 : 422);
     }
 }
