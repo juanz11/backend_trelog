@@ -104,26 +104,24 @@ class ShipmentDispatchService
             ));
 
             $driver = $shipment->driver;
-            if (! $driver) {
-                return;
-            }
+            if ($driver) {
+                $stop = $shipment->stop ?? $this->syncStop($shipment, $driver);
+                $stop->update(['state' => $this->stopStateFor($status)]);
 
-            $stop = $shipment->stop ?? $this->syncStop($shipment, $driver);
-            $stop->update(['state' => $this->stopStateFor($status)]);
+                $this->log($shipment, $notes ?? $shipment->destination, $stop->route_id);
+                $this->refreshRouteProgress($stop->route_id);
 
-            $this->log($shipment, $notes ?? $shipment->destination, $stop->route_id);
-            $this->refreshRouteProgress($stop->route_id);
-
-            if (in_array($status, self::CANCELLED_STATUSES, true)) {
-                $this->notify(
-                    $driver->id,
-                    'Envío cancelado',
-                    "El envío {$shipment->tracking_number} fue cancelado y salió de tu ruta."
-                );
+                if (in_array($status, self::CANCELLED_STATUSES, true)) {
+                    $this->notify(
+                        $driver->id,
+                        'Envío cancelado',
+                        "El envío {$shipment->tracking_number} fue cancelado y salió de tu ruta."
+                    );
+                }
             }
 
             // Sincronía: si el envío está en un manifiesto, su parada del
-            // manifiesto refleja el cambio hecho desde operaciones.
+            // manifiesto refleja el cambio hecho desde operaciones o hub.
             $detail = $shipment->manifestDetail;
             if ($detail && $detail->status === ManifestDetail::STATUS_PENDIENTE) {
                 $detailStatus = match (true) {

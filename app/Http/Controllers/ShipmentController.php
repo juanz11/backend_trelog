@@ -79,6 +79,7 @@ class ShipmentController extends Controller
     {
         $query = Shipment::query()
             ->whereNotIn('status', ['delivered', 'entregado', 'entregada', 'cancelled', 'cancelado', 'cancel_requested', 'returned', 'devuelto'])
+            ->where(fn ($q) => $q->whereNull('payment_status')->orWhere('payment_status', '!=', 'rejected'))
             ->whereDoesntHave('manifestDetail');
 
         $latest = (clone $query)->with('client:id,name')->latest()->limit(5)
@@ -257,6 +258,13 @@ class ShipmentController extends Controller
                         'success' => false,
                         'code' => 'payment_verification_failed',
                         'message' => 'No se pudo verificar el pago con tarjeta. Inténtalo de nuevo.',
+                    ], 422);
+                }
+                if (Shipment::where('payment_intent_id', $data['payment_intent_id'])->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'code' => 'payment_verification_failed',
+                        'message' => 'Este pago con tarjeta ya se usó en otro envío.',
                     ], 422);
                 }
                 try {

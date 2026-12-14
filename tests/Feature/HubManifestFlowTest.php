@@ -193,4 +193,40 @@ class HubManifestFlowTest extends TestCase
             'codigo' => 'TR3-H1', 'phase' => 'in',
         ])->assertForbidden();
     }
+
+    public function test_deliver_scan_sin_chofer_cierra_detalle_y_manifiesto(): void
+    {
+        $shipment = \App\Models\Shipment::create([
+            'user_id' => $this->ops->id,
+            'tracking_number' => 'TR3-HUB-NODRV',
+            'origin' => 'Santo Domingo',
+            'destination' => 'Santiago',
+            'status' => 'pending',
+        ]);
+
+        Sanctum::actingAs($this->ops);
+        $m = $this->postJson('/api/manifests', [
+            'codigo' => 'MAN-HUB-NODRV',
+            'stops' => [['tracking_code' => $shipment->tracking_number, 'shipment_id' => $shipment->id]],
+        ])->assertCreated()->json();
+
+        Sanctum::actingAs($this->operator);
+        $this->postJson("/api/hub/manifests/{$m['id']}/scan", ['codigo' => $shipment->tracking_number, 'phase' => 'in'])->assertCreated();
+        $this->postJson("/api/hub/manifests/{$m['id']}/receive")->assertOk();
+        $this->postJson("/api/hub/manifests/{$m['id']}/scan", ['codigo' => $shipment->tracking_number, 'phase' => 'out'])->assertCreated();
+        $this->postJson("/api/hub/manifests/{$m['id']}/dispatch")->assertOk();
+
+        $this->postJson("/api/hub/manifests/{$m['id']}/deliver-scan", ['code' => $shipment->tracking_number])->assertOk();
+
+        $this->assertSame('delivered', $shipment->fresh()->status);
+        $this->assertDatabaseHas('manifest_details', [
+            'manifest_id' => $m['id'],
+            'tracking_code' => $shipment->tracking_number,
+            'status' => 'ENTREGADO',
+        ]);
+        $this->assertDatabaseHas('manifests', [
+            'id' => $m['id'],
+            'status' => Manifest::STATUS_COMPLETADO,
+        ]);
+    }
 }

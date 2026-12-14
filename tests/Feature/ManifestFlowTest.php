@@ -134,10 +134,6 @@ class ManifestFlowTest extends TestCase
         $this->assertEquals('NO_ENTREGADO', $m['detalles'][1]['estado']);
         $this->assertEquals(0.5, $m['progreso']);
 
-        // Finalizar con pendientes → error
-        $this->postJson("/api/driver/manifests/{$m['id']}/finalize")
-            ->assertStatus(422)->assertJsonPath('code', 'PEDIDOS_PENDIENTES');
-
         // Traspaso parcial: solo detalle 3 (TR3-C); TR3-D queda fuera
         $sol = $this->postJson("/api/driver/manifests/{$m['id']}/transfer-requests", [
             'reason' => 'Avería mecánica', 'detail_ids' => [$m['detalles'][2]['id']],
@@ -205,12 +201,11 @@ class ManifestFlowTest extends TestCase
         ])->assertOk()->json();
         $this->assertContains('PAQUETE_NO_ESPERADO', array_column($h['discrepancias'], 'motivo'));
 
-        // El derivado completa la ruta → COMPLETADO
+        // El derivado completa la ruta → se autocierra a COMPLETADO
         $der = $this->postJson("/api/driver/manifests/{$der['id']}/start")->assertOk()->json();
         $der = $this->postJson("/api/driver/manifests/{$der['id']}/deliveries", [
             'code' => 'TR3-C', 'evidence_url' => 's3://pod/tr3-c.jpg', 'lat' => 18.4, 'lng' => -66.0,
         ])->assertOk()->json();
-        $der = $this->postJson("/api/driver/manifests/{$der['id']}/finalize")->assertOk()->json();
         $this->assertEquals('COMPLETADO', $der['estado']);
 
         // Persistencia final
@@ -237,8 +232,37 @@ class ManifestFlowTest extends TestCase
                 'code' => $d['codigoSeguimiento'], 'evidence_url' => 's3://pod/x.jpg', 'strict' => false,
             ])->assertOk()->json();
         }
-        $m = $this->postJson("/api/driver/manifests/{$m['id']}/finalize")->assertOk()->json();
         $this->assertEquals('COMPLETADO', $m['estado']);
+    }
+
+    public function test_traspaso_hereda_route_type_directo(): void
+    {
+        Sanctum::actingAs($this->ops);
+        $m = $this->postJson('/api/manifests', [
+            'codigo' => 'MAN-DIR-1',
+            'ruta' => Manifest::ROUTE_DIRECT,
+            'stops' => [['tracking_code' => 'TR3-DIR-1']],
+        ])->assertCreated()->json();
+        $this->assertEquals(Manifest::ROUTE_DIRECT, $m['ruta']);
+
+        $this->patchJson("/api/manifests/{$m['id']}/assignment", [
+            'driver_id' => $this->driver->id, 'vehicle_id' => $this->vehicle->id,
+        ])->assertOk();
+
+        Sanctum::actingAs($this->driver);
+        $this->postJson("/api/driver/manifests/{$m['id']}/start")->assertOk();
+        $sol = $this->postJson("/api/driver/manifests/{$m['id']}/transfer-requests", [
+            'reason' => 'Avería',
+        ])->assertCreated()->json();
+
+        Sanctum::actingAs($this->ops);
+        $res = $this->postJson("/api/transfer-requests/{$sol['solicitud']['id']}/resolve", [
+            'approve' => true,
+            'replacement_driver_id' => $this->replacement->id,
+            'replacement_vehicle_id' => $this->rescueVehicle->id,
+        ])->assertOk()->json();
+
+        $this->assertEquals(Manifest::ROUTE_DIRECT, $res['derivado']['ruta']);
     }
 
     public function test_driver_no_puede_operar_manifiesto_ajeno(): void

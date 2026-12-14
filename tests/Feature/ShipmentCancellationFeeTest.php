@@ -69,7 +69,7 @@ class ShipmentCancellationFeeTest extends TestCase
     public function test_cancel_after_window_charges_recobro_percent(): void
     {
         Sanctum::actingAs($this->ops);
-        $shipment = $this->makeShipment(['created_at' => now()->subHours(100)]);
+        $shipment = $this->makeShipment(['status' => 'in_hub']);
 
         $this->putJson("/api/shipments/{$shipment->id}", ['status' => 'cancelled'])->assertOk();
 
@@ -101,8 +101,8 @@ class ShipmentCancellationFeeTest extends TestCase
             'policies' => ['cancellation' => ['percent' => 10, 'recobro_percent' => 50]],
         ]);
 
-        $within = $this->makeShipment(['created_at' => now()->subHour()]);
-        $late = $this->makeShipment(['created_at' => now()->subDays(10)]);
+        $within = $this->makeShipment(['status' => 'pending']);
+        $late = $this->makeShipment(['status' => 'in_hub']);
 
         $this->putJson("/api/shipments/{$within->id}", ['status' => 'cancelled'])->assertOk();
         $this->putJson("/api/shipments/{$late->id}", ['status' => 'cancelado'])->assertOk();
