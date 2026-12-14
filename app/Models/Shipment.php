@@ -80,6 +80,8 @@ class Shipment extends Model
             'assigned_at' => 'datetime',
             'pickup_date' => 'date',
             'invoiced_at' => 'datetime',
+            'paid_at' => 'datetime',
+            'payment_reviewed_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'return_reviewed_at' => 'datetime',
             'return_processed_at' => 'datetime',
@@ -96,6 +98,11 @@ class Shipment extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function paymentReviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'payment_reviewed_by');
     }
 
     public function company(): BelongsTo

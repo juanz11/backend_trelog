@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\LegalDocument;
+use App\Models\Permission;
 use App\Models\PricingConfig;
 use App\Models\Role;
 use App\Models\Shipment;
@@ -58,16 +59,18 @@ class ShipmentPaymentMethodsTest extends TestCase
         return round($rate['base'] + 10 * $perKm + 2 * 2.20462 * $rate['per_lb'], 2);
     }
 
-    public function test_transferencia_y_paypal_crean_envio_con_monto_del_servidor(): void
+    public function test_transferencia_crea_envio_pendiente_y_paypal_no_disponible(): void
     {
         Sanctum::actingAs($this->user);
 
-        foreach (['transfer', 'paypal'] as $method) {
-            $res = $this->postJson('/api/shipments', $this->payload($method))->assertCreated();
-            $s = Shipment::findOrFail($res->json('id'));
-            $this->assertSame($method, $s->payment_method);
-            $this->assertSame('pending', $s->payment_status);
-            $this->assertEqualsWithDelta($this->expectedAmount(), (float) $s->amount, 0.01);
+        $res = $this->postJson('/api/shipments', $this->payload('transfer', ['payment_bank' => 'Popular', 'payment_reference' => 'REF-1']))->assertCreated();
+        $s = Shipment::findOrFail($res->json('id'));
+        $this->assertSame('transfer', $s->payment_method);
+        $this->assertSame('pending', $s->payment_status);
+        $this->assertEqualsWithDelta($this->expectedAmount(), (float) $s->amount, 0.01);
+
+        foreach (['paypal', 'affirm', 'klarna', 'apple_pay', 'google_pay'] as $method) {
+            $this->postJson('/api/shipments', $this->payload($method))->assertStatus(422)->assertJsonValidationErrors('payment_method');
         }
     }
 
@@ -118,5 +121,76 @@ class ShipmentPaymentMethodsTest extends TestCase
         $s = Shipment::findOrFail($res->json('id'));
         $this->assertSame('contract', $s->payment_method);
         $this->assertSame('contract', $s->payment_status);
+    }
+
+    private function financeUser(): User
+    {
+        foreach (['finance.view', 'finance.edit'] as $name) {
+            Permission::firstOrCreate(['name' => $name, 'guard_name' => 'web'], ['display_name' => $name, 'description' => $name, 'module' => 'finance']);
+        }
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $fin = User::factory()->create();
+        $fin->givePermissionTo(['finance.view', 'finance.edit']);
+
+        return $fin;
+    }
+
+    private function manualShipment(string $method = 'transfer', string $status = 'pending'): Shipment
+    {
+        Sanctum::actingAs($this->user);
+        $id = $this->postJson('/api/shipments', $this->payload('transfer', ['payment_bank' => 'Popular', 'payment_reference' => 'REF-9']))
+            ->assertCreated()->json('id');
+        $s = Shipment::findOrFail($id);
+        $s->forceFill(['payment_method' => $method, 'payment_status' => $status])->save();
+
+        return $s;
+    }
+
+    public function test_finanzas_confirma_transferencia_pendiente(): void
+    {
+        $s = $this->manualShipment();
+        $fin = $this->financeUser();
+        Sanctum::actingAs($fin);
+
+        $this->getJson('/api/finance/client-payments')->assertOk()
+            ->assertJsonPath('pending.0.id', $s->id)
+            ->assertJsonPath('pending.0.reference', 'REF-9');
+
+        $this->postJson("/api/finance/shipments/{$s->id}/payment", ['action' => 'confirm'])->assertOk();
+        $s->refresh();
+        $this->assertSame('paid', $s->payment_status);
+        $this->assertNotNull($s->paid_at);
+        $this->assertSame($fin->id, $s->payment_reviewed_by);
+
+        $this->getJson('/api/finance/client-payments')->assertOk()
+            ->assertJsonCount(0, 'pending')
+            ->assertJsonPath('reviewed.0.payment_status', 'paid');
+
+        $this->postJson("/api/finance/shipments/{$s->id}/payment", ['action' => 'confirm'])->assertStatus(422);
+    }
+
+    public function test_finanzas_rechaza_pago_con_motivo_obligatorio(): void
+    {
+        $s = $this->manualShipment('paypal');
+        Sanctum::actingAs($this->financeUser());
+
+        $this->postJson("/api/finance/shipments/{$s->id}/payment", ['action' => 'reject'])->assertStatus(422);
+        $this->postJson("/api/finance/shipments/{$s->id}/payment", ['action' => 'reject', 'note' => 'No llegó la transferencia'])->assertOk();
+        $s->refresh();
+        $this->assertSame('rejected', $s->payment_status);
+        $this->assertNull($s->paid_at);
+        $this->assertSame('No llegó la transferencia', $s->payment_review_note);
+    }
+
+    public function test_no_se_revisa_tarjeta_ni_sin_permiso(): void
+    {
+        $card = $this->manualShipment('card', 'paid');
+        $pending = $this->manualShipment();
+
+        Sanctum::actingAs($this->user);
+        $this->postJson("/api/finance/shipments/{$pending->id}/payment", ['action' => 'confirm'])->assertForbidden();
+
+        Sanctum::actingAs($this->financeUser());
+        $this->postJson("/api/finance/shipments/{$card->id}/payment", ['action' => 'confirm'])->assertStatus(422);
     }
 }

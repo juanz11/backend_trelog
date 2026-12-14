@@ -7,6 +7,7 @@ use App\Models\PayrollPeriod;
 use App\Models\Quote;
 use App\Models\Shipment;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class FinanceController extends Controller
@@ -102,5 +103,58 @@ class FinanceController extends Controller
                 ])
                 ->values(),
         ]);
+    }
+
+    /** Métodos que no cobra la plataforma: Finanzas confirma el pago a mano. */
+    public const MANUAL_METHODS = ['transfer', 'paypal'];
+
+    public function clientPayments(): JsonResponse
+    {
+        $row = fn (Shipment $s) => [
+            'id' => $s->id,
+            'tracking' => $s->tracking_number,
+            'client' => $s->client->name ?? null,
+            'client_email' => $s->client->email ?? null,
+            'amount' => (float) $s->amount,
+            'method' => $s->payment_method,
+            'bank' => $s->payment_bank,
+            'reference' => $s->payment_reference,
+            'payment_status' => $s->payment_status,
+            'created_at' => optional($s->created_at)->toDateTimeString(),
+            'reviewed_at' => optional($s->payment_reviewed_at)->toDateTimeString(),
+            'reviewed_by' => $s->paymentReviewer->name ?? null,
+            'note' => $s->payment_review_note,
+        ];
+
+        $base = fn () => Shipment::with(['client', 'paymentReviewer'])->whereIn('payment_method', self::MANUAL_METHODS);
+
+        return response()->json([
+            'pending' => $base()->where('payment_status', 'pending')->oldest()->take(200)->get()->map($row)->values(),
+            'reviewed' => $base()->whereIn('payment_status', ['paid', 'rejected'])->whereNotNull('payment_reviewed_at')
+                ->latest('payment_reviewed_at')->take(50)->get()->map($row)->values(),
+        ]);
+    }
+
+    public function reviewPayment(Request $request, Shipment $shipment): JsonResponse
+    {
+        $data = $request->validate([
+            'action' => 'required|in:confirm,reject',
+            'note' => 'nullable|string|max:500|required_if:action,reject',
+        ]);
+
+        if (! in_array($shipment->payment_method, self::MANUAL_METHODS, true) || $shipment->payment_status !== 'pending') {
+            return response()->json(['message' => 'Este envío no tiene un pago manual pendiente de revisión.'], 422);
+        }
+
+        $confirm = $data['action'] === 'confirm';
+        $shipment->forceFill([
+            'payment_status' => $confirm ? 'paid' : 'rejected',
+            'paid_at' => $confirm ? now() : null,
+            'payment_reviewed_by' => $request->user()->id,
+            'payment_reviewed_at' => now(),
+            'payment_review_note' => $data['note'] ?? null,
+        ])->save();
+
+        return response()->json(['message' => $confirm ? 'Pago confirmado.' : 'Pago rechazado.', 'payment_status' => $shipment->payment_status]);
     }
 }

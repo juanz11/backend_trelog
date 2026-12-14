@@ -145,7 +145,7 @@ class ShipmentController extends Controller
             'pieces' => 'nullable|string|max:255',
             'status' => 'nullable|string|max:255',
             'notes' => 'nullable|string',
-            'payment_method' => 'nullable|string|in:card,transfer,paypal,affirm,klarna,apple_pay,google_pay,contract',
+            'payment_method' => 'nullable|string|in:card,transfer,contract',
             'payment_method_id' => 'nullable|string|max:255',
             'payment_intent_id' => 'nullable|string|max:255',
             'payment_charge_id' => 'nullable|string|max:255',

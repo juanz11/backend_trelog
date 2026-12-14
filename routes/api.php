@@ -107,6 +107,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Finance portal
     Route::get('/finance/overview', [FinanceController::class, 'overview'])->middleware('permission:finance.view');
+    Route::get('/finance/client-payments', [FinanceController::class, 'clientPayments'])->middleware('permission:finance.view');
+    Route::post('/finance/shipments/{shipment}/payment', [FinanceController::class, 'reviewPayment'])->middleware('permission:finance.edit');
 
     // Pricing / calculation config
     Route::get('/pricing-config', [PricingConfigController::class, 'show']);
