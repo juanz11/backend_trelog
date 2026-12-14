@@ -59,7 +59,7 @@ class ShipmentPaymentMethodsTest extends TestCase
         return round($rate['base'] + 10 * $perKm + 2 * 2.20462 * $rate['per_lb'], 2);
     }
 
-    public function test_transferencia_crea_envio_pendiente_y_paypal_no_disponible(): void
+    public function test_transferencia_crea_envio_pendiente_y_paypal_exige_orden(): void
     {
         Sanctum::actingAs($this->user);
 
@@ -69,7 +69,8 @@ class ShipmentPaymentMethodsTest extends TestCase
         $this->assertSame('pending', $s->payment_status);
         $this->assertEqualsWithDelta($this->expectedAmount(), (float) $s->amount, 0.01);
 
-        foreach (['paypal', 'affirm', 'klarna', 'apple_pay', 'google_pay'] as $method) {
+        $this->postJson('/api/shipments', $this->payload('paypal'))->assertStatus(422)->assertJsonPath('code', 'payment_verification_failed');
+        foreach (['affirm', 'klarna', 'apple_pay', 'google_pay'] as $method) {
             $this->postJson('/api/shipments', $this->payload($method))->assertStatus(422)->assertJsonValidationErrors('payment_method');
         }
     }
@@ -192,5 +193,83 @@ class ShipmentPaymentMethodsTest extends TestCase
 
         Sanctum::actingAs($this->financeUser());
         $this->postJson("/api/finance/shipments/{$card->id}/payment", ['action' => 'confirm'])->assertStatus(422);
+    }
+
+    private function fakePayPal(string $customId, float $orderAmount, string $status = 'APPROVED'): void
+    {
+        config(['services.paypal.client_id' => 'cid', 'services.paypal.secret' => 'sec', 'services.paypal.mode' => 'sandbox']);
+        $unit = ['custom_id' => $customId, 'amount' => ['currency_code' => 'USD', 'value' => number_format($orderAmount, 2, '.', '')]];
+        $captured = ['id' => 'ORDER-1', 'status' => 'COMPLETED', 'purchase_units' => [$unit + ['payments' => ['captures' => [
+            ['id' => 'CAP-1', 'status' => 'COMPLETED', 'amount' => $unit['amount']],
+        ]]]]];
+        Http::fake([
+            'api-m.sandbox.paypal.com/v1/oauth2/token' => Http::response(['access_token' => 'tok', 'expires_in' => 3600]),
+            'api-m.sandbox.paypal.com/v2/checkout/orders/ORDER-1/capture' => Http::response($captured, 201),
+            'api-m.sandbox.paypal.com/v2/checkout/orders/ORDER-1' => Http::response($status === 'COMPLETED' ? $captured : ['id' => 'ORDER-1', 'status' => $status, 'purchase_units' => [$unit]]),
+            'api-m.sandbox.paypal.com/v2/checkout/orders' => Http::response(['id' => 'ORDER-1', 'status' => 'CREATED'], 201),
+        ]);
+    }
+
+    public function test_paypal_crea_orden_con_monto_del_servidor(): void
+    {
+        Sanctum::actingAs($this->user);
+        $this->fakePayPal((string) $this->user->id, 0);
+
+        $this->postJson('/api/payments/paypal/order', [
+            'amount' => 1, 'origin' => 'Av. Churchill 10, Santo Domingo, DO', 'destination' => 'Calle 1, Santiago, DO',
+            'service_type' => 'Terrestre', 'delivery_mode' => 'standard',
+            'packages' => [['weight' => 2, 'weight_unit' => 'kg']],
+        ])->assertOk()->assertJsonPath('order_id', 'ORDER-1');
+
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/v2/checkout/orders')
+            && $r['purchase_units'][0]['custom_id'] === (string) $this->user->id
+            && $r['purchase_units'][0]['amount']['value'] === number_format($this->expectedAmount(), 2, '.', ''));
+    }
+
+    public function test_paypal_captura_y_crea_envio_pagado_una_sola_vez(): void
+    {
+        Sanctum::actingAs($this->user);
+        $this->fakePayPal((string) $this->user->id, $this->expectedAmount());
+
+        $res = $this->postJson('/api/shipments', $this->payload('paypal', ['paypal_order_id' => 'ORDER-1']))->assertCreated();
+        $s = Shipment::findOrFail($res->json('id'));
+        $this->assertSame('paid', $s->payment_status);
+        $this->assertSame('ORDER-1', $s->payment_method_id);
+        $this->assertSame('CAP-1', $s->payment_charge_id);
+        $this->assertNotNull($s->paid_at);
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/ORDER-1/capture'));
+
+        $this->postJson('/api/shipments', $this->payload('paypal', ['paypal_order_id' => 'ORDER-1']))
+            ->assertStatus(422)->assertJsonPath('message', 'Este pago de PayPal ya se usó en otro envío.');
+    }
+
+    public function test_paypal_no_captura_si_el_monto_no_coincide(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        $this->fakePayPal((string) $this->user->id, $this->expectedAmount() - 1);
+        $this->postJson('/api/shipments', $this->payload('paypal', ['paypal_order_id' => 'ORDER-1']))
+            ->assertStatus(422)->assertJsonPath('message', 'El monto de PayPal no coincide con el envío. Vuelve a pagar.');
+
+        Http::assertNotSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/capture'));
+        $this->assertSame(0, Shipment::where('payment_method', 'paypal')->count());
+    }
+
+    public function test_paypal_rechaza_orden_de_otro_usuario(): void
+    {
+        Sanctum::actingAs($this->user);
+        $this->fakePayPal('999999', $this->expectedAmount());
+
+        $this->postJson('/api/shipments', $this->payload('paypal', ['paypal_order_id' => 'ORDER-1']))
+            ->assertStatus(422)->assertJsonPath('message', 'La orden de PayPal no pertenece a este usuario.');
+        Http::assertNotSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/capture'));
+    }
+
+    public function test_paypal_sin_configurar_responde_503(): void
+    {
+        Sanctum::actingAs($this->user);
+        config(['services.paypal.client_id' => null, 'services.paypal.secret' => null]);
+
+        $this->postJson('/api/payments/paypal/order', ['amount' => 10])->assertStatus(503);
     }
 }

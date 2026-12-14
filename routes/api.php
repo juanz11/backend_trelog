@@ -201,6 +201,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Pagos con tarjeta (Stripe PaymentIntent)
     Route::post('/payments/intent', [PaymentController::class, 'createIntent']);
+    Route::post('/payments/paypal/order', [PaymentController::class, 'createPayPalOrder']);
 
     // Company self-service: executive contract state/request + team agents
     Route::prefix('company')->group(function () {

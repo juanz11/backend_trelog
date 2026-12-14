@@ -13,6 +13,7 @@ use App\Models\ShipmentPackage;
 use App\Models\ShipmentRequest;
 use App\Models\User;
 use App\Services\CompanyContractService;
+use App\Services\PayPalService;
 use App\Services\ShipmentDispatchService;
 use App\Services\ShipmentPricingService;
 use Illuminate\Http\JsonResponse;
@@ -145,7 +146,8 @@ class ShipmentController extends Controller
             'pieces' => 'nullable|string|max:255',
             'status' => 'nullable|string|max:255',
             'notes' => 'nullable|string',
-            'payment_method' => 'nullable|string|in:card,transfer,contract',
+            'payment_method' => 'nullable|string|in:card,transfer,paypal,contract',
+            'paypal_order_id' => 'nullable|string|max:64',
             'payment_method_id' => 'nullable|string|max:255',
             'payment_intent_id' => 'nullable|string|max:255',
             'payment_charge_id' => 'nullable|string|max:255',
@@ -236,6 +238,8 @@ class ShipmentController extends Controller
         $payingRoles = ['customer', 'company', 'executive_client'];
         $requiresPayment = ! $contract && $user->hasAnyRole($payingRoles);
         $paymentStatus = null;
+        $paypalOrderId = $data['paypal_order_id'] ?? null;
+        unset($data['paypal_order_id']);
 
         if ($requiresPayment) {
             $method = $data['payment_method'] ?? null;
@@ -271,6 +275,25 @@ class ShipmentController extends Controller
                 $data['payment_charge_id'] = $charge['charge_id'] ?? null;
                 $data['paid_at'] = now();
                 $paymentStatus = 'paid';
+            } elseif ($method === 'paypal') {
+                if (! $paypalOrderId || empty($data['amount']) || (float) $data['amount'] <= 0) {
+                    return response()->json([
+                        'success' => false,
+                        'code' => 'payment_verification_failed',
+                        'message' => 'Paga con el botón de PayPal para crear el envío.',
+                    ], 422);
+                }
+                if (Shipment::where('payment_method', 'paypal')->where('payment_method_id', $paypalOrderId)->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'code' => 'payment_verification_failed',
+                        'message' => 'Este pago de PayPal ya se usó en otro envío.',
+                    ], 422);
+                }
+                $data['payment_intent_id'] = null;
+                $data['payment_charge_id'] = null;
+                $data['payment_method_id'] = $paypalOrderId;
+                $paymentStatus = 'paid'; // se captura justo antes de guardar el envío
             } else {
                 // Métodos manuales: no hay cargo Stripe; limpiamos IDs de tarjeta.
                 $data['payment_intent_id'] = null;
@@ -314,6 +337,20 @@ class ShipmentController extends Controller
 
         $packages = $data['packages'] ?? [];
         unset($data['packages'], $data['prohibited_accepted'], $data['prohibited_document_id']);
+
+        // PayPal se cobra al final, cuando todas las validaciones pasaron.
+        if ($paymentStatus === 'paid' && ($data['payment_method'] ?? null) === 'paypal') {
+            $capture = app(PayPalService::class)->captureVerified($paypalOrderId, (float) $data['amount'], $user->id);
+            if (! $capture['ok']) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'payment_verification_failed',
+                    'message' => $capture['message'],
+                ], 422);
+            }
+            $data['payment_charge_id'] = $capture['capture_id'];
+            $data['paid_at'] = now();
+        }
 
         $shipment = DB::transaction(function () use ($data, $packages, $prohibitedDoc, $request, $contract) {
             if ($contract) {
