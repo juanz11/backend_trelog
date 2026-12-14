@@ -100,4 +100,23 @@ class ShipmentPaymentMethodsTest extends TestCase
             ->assertStatus(422)->assertJsonPath('code', 'payment_verification_failed');
         $this->assertSame(0, Shipment::count());
     }
+
+    public function test_contrato_empresarial_crea_envio_sin_pago(): void
+    {
+        Role::firstOrCreate(['name' => 'executive_client'], ['display_name' => 'executive_client']);
+        $exec = User::factory()->create(['email_verified_at' => now(), 'phone_verified_at' => now()]);
+        $exec->assignRole('executive_client');
+        $company = \App\Models\Company::create(['name' => 'Corp SRL', 'owner_user_id' => $exec->id, 'status' => 'active']);
+        \App\Models\CompanyMember::create(['company_id' => $company->id, 'user_id' => $exec->id, 'role' => 'executive', 'status' => 'active']);
+        \App\Models\Contract::create([
+            'company_id' => $company->id, 'code' => 'CT-1', 'name' => 'Contrato', 'shipment_quota' => 10,
+            'rate_per_shipment' => 5, 'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(), 'status' => 'active',
+        ]);
+        Sanctum::actingAs($exec);
+
+        $res = $this->postJson('/api/shipments', $this->payload('contract'))->assertCreated();
+        $s = Shipment::findOrFail($res->json('id'));
+        $this->assertSame('contract', $s->payment_method);
+        $this->assertSame('contract', $s->payment_status);
+    }
 }
