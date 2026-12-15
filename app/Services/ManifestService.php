@@ -237,15 +237,19 @@ class ManifestService
             'assignment_rejection_reason' => null,
         ]);
 
-        // Sincronía: los envíos del manifiesto quedan asignados al chofer —
-        // operaciones los ve ocupados y no puede reasignarlos por otro lado.
+        // Sincronía: asignar el manifiesto al chofer pasa los envíos a "En tránsito".
         $manifest->details()->whereNotNull('shipment_id')->get()
             ->each(function (ManifestDetail $detail) use ($driverId) {
-                $detail->shipment?->update([
+                if (! $detail->shipment) {
+                    return;
+                }
+                $status = (string) $detail->shipment->status;
+                $next = in_array($status, ['pending', 'assigned', 'picked_up', 'in_hub'], true)
+                    ? 'in_transit' : $status;
+                $detail->shipment->update([
                     'driver_id' => $driverId,
                     'assigned_at' => now(),
-                    'status' => $detail->shipment->status === 'pending'
-                        ? 'assigned' : $detail->shipment->status,
+                    'status' => $next,
                 ]);
             });
 
@@ -290,11 +294,11 @@ class ManifestService
             'started_at' => now(),
         ]);
 
-        // Sincronía: al salir a ruta el chofer ya tiene la mercancía → "Mercancía recibida" para el cliente.
+        // Sincronía: al iniciar la ruta el chofer ya cargó el paquete en el vehículo → "En ruta de entrega".
         $manifest->details()->whereNotNull('shipment_id')->with('shipment')->get()
             ->each(function (ManifestDetail $detail) {
-                if ($detail->shipment && in_array((string) $detail->shipment->status, ['pending', 'assigned'], true)) {
-                    $detail->shipment->update(['status' => 'picked_up']);
+                if ($detail->shipment && in_array((string) $detail->shipment->status, ['pending', 'assigned', 'picked_up', 'in_hub', 'in_transit', 'transit'], true)) {
+                    $detail->shipment->update(['status' => 'out_for_delivery']);
                 }
             });
 
@@ -620,11 +624,16 @@ class ManifestService
             // para que operaciones no los vea aún con el chofer anterior.
             $derivado->details()->whereNotNull('shipment_id')->get()
                 ->each(function (ManifestDetail $detail) use ($replacementDriverId) {
-                    $detail->shipment?->update([
+                    if (! $detail->shipment) {
+                        return;
+                    }
+                    $status = (string) $detail->shipment->status;
+                    $next = in_array($status, ['pending', 'assigned', 'picked_up', 'in_hub'], true)
+                        ? 'in_transit' : $status;
+                    $detail->shipment->update([
                         'driver_id' => $replacementDriverId,
                         'assigned_at' => now(),
-                        'status' => $detail->shipment->status === 'pending'
-                            ? 'assigned' : $detail->shipment->status,
+                        'status' => $next,
                     ]);
                 });
 

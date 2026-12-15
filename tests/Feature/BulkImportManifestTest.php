@@ -178,17 +178,22 @@ class BulkImportManifestTest extends TestCase
         $this->getJson('/api/shipments/unmanifested-count')->assertForbidden();
     }
 
-    public function test_iniciar_ruta_marca_mercancia_recibida(): void
+    public function test_asignar_y_iniciar_ruta_actualizan_estados_de_envio(): void
     {
         Mail::fake();
         $b = $this->batch(3);
         Sanctum::actingAs($this->ops);
         $m = $this->postJson("/api/bulk-imports/{$b->id}/manifest")->assertCreated()->json();
 
-        $manifest = \App\Models\Manifest::findOrFail($m['id']);
-        $manifest->update(['status' => \App\Models\Manifest::STATUS_ASIGNADO]);
-        app(\App\Services\ManifestService::class)->startRoute($manifest);
+        $driver = User::factory()->create();
+        $profile = \App\Models\DriverProfile::create(['user_id' => $driver->id, 'status' => 'active']);
+        $vehicle = \App\Models\Vehicle::create(['driver_profile_id' => $profile->id, 'brand' => 'Ford', 'model' => 'Transit', 'plate' => 'A-001']);
 
-        $this->assertSame(['picked_up'], Shipment::where('bulk_import_id', $b->id)->pluck('status')->unique()->values()->all());
+        $manifest = \App\Models\Manifest::findOrFail($m['id']);
+        app(\App\Services\ManifestService::class)->assign($manifest, $driver->id, $vehicle->id);
+        $this->assertSame(['in_transit'], Shipment::where('bulk_import_id', $b->id)->pluck('status')->unique()->values()->all());
+
+        app(\App\Services\ManifestService::class)->startRoute($manifest->fresh());
+        $this->assertSame(['out_for_delivery'], Shipment::where('bulk_import_id', $b->id)->pluck('status')->unique()->values()->all());
     }
 }
