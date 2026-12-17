@@ -55,6 +55,35 @@ class CustodySessionController extends Controller
     }
 
     /**
+     * Genera el PIN/QR temporal de devolución para que el chofer abra el
+     * locker y deposite el ítem. Solo para sesiones donde el chofer aún
+     * tiene la custodia (in_possession / return_open).
+     */
+    public function returnCode(Request $request, CustodySession $session): JsonResponse
+    {
+        abort_unless($session->driver_id === $request->user()->id, 403);
+
+        if (! in_array($session->state, [CustodySession::STATE_IN_POSSESSION, CustodySession::STATE_RETURN_OPEN], true)) {
+            return response()->json([
+                'message' => 'El ítem no está en custodia del chofer.',
+                'state' => $session->state,
+            ], 422);
+        }
+
+        $issued = app(\App\Services\AccessCodeService::class)->issue(
+            $session->compartment,
+            $request->user(),
+        );
+
+        return response()->json([
+            'compartment_id' => $session->compartment_id,
+            'pin' => $issued['pin'],
+            'qr_payload' => $issued['qr_payload'],
+            'expires_at' => $issued['code']->expires_at?->toIso8601String(),
+        ], 201);
+    }
+
+    /**
      * Reporta un evento a la máquina de estados. door_closed, item_removed
      * e item_returned llegan desde la app/estación; door_opened también
      * puede reportarse aquí aunque normalmente lo dispara el consumo del
