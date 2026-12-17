@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Api\Driver;
 
 use App\Http\Controllers\Controller;
+use App\Models\DeliveryRoute;
 use App\Models\DriverLocation;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -22,6 +25,8 @@ class LocationController extends Controller
             'recorded_at' => 'nullable|date',
         ]);
 
+        $previous = DriverLocation::where('driver_id', $request->user()->id)->first();
+
         DriverLocation::updateOrCreate(
             ['driver_id' => $request->user()->id],
             [
@@ -34,7 +39,69 @@ class LocationController extends Controller
             ]
         );
 
+        $this->accumulateRouteMetrics($request->user(), $previous, $data);
+
         return response()->json(['ok' => true]);
+    }
+
+    /**
+     * Acumula en la ruta en curso la distancia recorrida y el tiempo real de
+     * conducción entre fixes GPS. Descarta saltos irreales (>5 km) y huecos
+     * >10 min; solo cuenta como conducción el tiempo con velocidad >5 km/h.
+     */
+    private function accumulateRouteMetrics(User $driver, ?DriverLocation $previous, array $data): void
+    {
+        if (! $previous) {
+            return;
+        }
+
+        $route = DeliveryRoute::where('driver_id', $driver->id)
+            ->where('status', 'In progress')
+            ->latest('id')
+            ->first();
+        if (! $route) {
+            return;
+        }
+
+        $recordedAt = isset($data['recorded_at'])
+            ? Carbon::parse($data['recorded_at'])
+            : now();
+        $deltaSeconds = $previous->recorded_at
+            ? $previous->recorded_at->diffInSeconds($recordedAt, false)
+            : 0;
+        if ($deltaSeconds <= 0 || $deltaSeconds > 600) {
+            return;
+        }
+
+        $km = self::haversineKm(
+            (float) $previous->lat,
+            (float) $previous->lng,
+            (float) $data['lat'],
+            (float) $data['lng'],
+        );
+        if ($km > 5) {
+            return; // salto GPS irreal: ignora el fix completo
+        }
+
+        $moving = ! isset($data['speed']) || $data['speed'] > 1.4; // m/s ≈ 5 km/h
+
+        if ($km >= 0.01) {
+            $route->increment('actual_distance_km', round($km, 3));
+        }
+        if ($moving) {
+            $route->increment('actual_drive_seconds', $deltaSeconds);
+        }
+    }
+
+    private static function haversineKm(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $r = 6371;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+        $a = sin($dLat / 2) ** 2
+            + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+
+        return $r * 2 * asin(sqrt($a));
     }
 
     /**

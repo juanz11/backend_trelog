@@ -15,6 +15,9 @@ class DeliveryRoute extends Model
         'duration', 'vehicle', 'status', 'progress', 'instructions',
         'close_notes', 'close_photo_path', 'close_signature_path',
         'close_received_by', 'close_quantity', 'close_condition',
+        'scheduled_departure_at', 'departed_at',
+        'estimated_distance_km', 'estimated_duration_min',
+        'actual_distance_km', 'actual_drive_seconds',
         'completed_at',
     ];
 
@@ -22,6 +25,12 @@ class DeliveryRoute extends Model
     {
         return [
             'progress' => 'float',
+            'scheduled_departure_at' => 'datetime',
+            'departed_at' => 'datetime',
+            'estimated_distance_km' => 'float',
+            'estimated_duration_min' => 'integer',
+            'actual_distance_km' => 'float',
+            'actual_drive_seconds' => 'integer',
             'completed_at' => 'datetime',
         ];
     }

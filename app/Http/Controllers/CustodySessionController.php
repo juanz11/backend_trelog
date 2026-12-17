@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Compartment;
+use App\Models\CustodyLog;
+use App\Models\CustodySession;
+use App\Models\DeliveryRoute;
+use App\Services\CustodyStateMachine;
+use App\Services\SignatureService;
+use DomainException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class CustodySessionController extends Controller
+{
+    public function __construct(
+        private CustodyStateMachine $machine,
+        private SignatureService $signatures,
+    ) {}
+
+    /** Sesiones de custodia del chofer autenticado. */
+    public function index(Request $request): JsonResponse
+    {
+        $sessions = CustodySession::where('driver_id', $request->user()->id)
+            ->with(['compartment:id,station_id,label,status', 'compartment.station:id,code,name'])
+            ->latest()
+            ->get();
+
+        return response()->json($sessions);
+    }
+
+    /** Registra un ítem sellado en un compartimento a la espera de retiro. */
+    public function store(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'compartment_id' => ['required', 'exists:compartments,id'],
+            'item_type' => ['required', Rule::in(CustodyLog::ITEM_TYPES)],
+            'route_id' => ['nullable', 'exists:routes,id'],
+        ]);
+
+        try {
+            $session = $this->machine->openSession(
+                Compartment::findOrFail($data['compartment_id']),
+                $request->user(),
+                $data['item_type'],
+                isset($data['route_id']) ? DeliveryRoute::find($data['route_id']) : null,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($session, 201);
+    }
+
+    /**
+     * Reporta un evento a la máquina de estados. door_closed, item_removed
+     * e item_returned llegan desde la app/estación; door_opened también
+     * puede reportarse aquí aunque normalmente lo dispara el consumo del
+     * código de acceso.
+     */
+    public function event(Request $request, CustodySession $session): JsonResponse
+    {
+        abort_unless($session->driver_id === $request->user()->id, 403);
+
+        $data = $request->validate([
+            'event' => ['required', Rule::in(CustodyStateMachine::EVENTS)],
+            'signature' => ['nullable', 'image', 'mimes:png,jpg,jpeg,svg,webp', 'max:4096'],
+            'signature_base64' => ['nullable', 'string', 'max:6000000'],
+            'signature_hash' => ['nullable', 'string', 'size:64'],
+            'occurred_at' => ['nullable', 'date'],
+        ]);
+
+        $signature = null;
+        if ($request->hasFile('signature')) {
+            $signature = $this->signatures->captureFile($request->file('signature'), $request->user(), $session);
+        } elseif (! empty($data['signature_base64'])) {
+            $signature = $this->signatures->captureBase64($data['signature_base64'], $request->user(), $session);
+        }
+        if ($signature) {
+            $data['signature_hash'] = $signature->hash;
+        }
+
+        $lastLogId = $session->logs()->max('id') ?? 0;
+
+        try {
+            $session = $this->machine->apply($session, $data['event'], $data);
+        } catch (DomainException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'state' => $session->fresh()->state,
+                'allowed_events' => $this->machine->allowedEvents($session->fresh()->state),
+            ], 422);
+        }
+
+        // Vincula la firma recién capturada al log de custodia que generó
+        // este evento (si la transición produjo uno).
+        if ($signature) {
+            $log = $session->logs()->where('id', '>', $lastLogId)->latest('id')->first();
+            if ($log) {
+                $signature->forceFill(['custody_log_id' => $log->id])->save();
+            }
+        }
+
+        return response()->json($session);
+    }
+}

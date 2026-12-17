@@ -5,12 +5,16 @@ namespace App\Http\Controllers;
 use App\Models\Compartment;
 use App\Models\User;
 use App\Services\AccessCodeService;
+use App\Services\CustodyStateMachine;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AccessCodeController extends Controller
 {
-    public function __construct(private AccessCodeService $codes) {}
+    public function __construct(
+        private AccessCodeService $codes,
+        private CustodyStateMachine $custody,
+    ) {}
 
     /** Emite un PIN + QR temporal para que un chofer abra un compartimento. */
     public function store(Request $request, Compartment $compartment): JsonResponse
@@ -69,6 +73,10 @@ class AccessCodeController extends Controller
         }
 
         $code = $outcome['code'];
+
+        // Consumir el código abre la puerta: evento door_opened en la
+        // máquina de custodia. NO implica retiro/devolución del ítem.
+        $this->custody->doorOpened($compartment);
 
         return response()->json([
             'id' => $code->id,

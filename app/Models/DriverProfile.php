@@ -9,12 +9,13 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 class DriverProfile extends Model
 {
-    protected $fillable = ['user_id', 'driver_id', 'initials', 'vehicle', 'hub', 'shift', 'available'];
+    protected $fillable = ['user_id', 'driver_id', 'initials', 'vehicle', 'hub', 'shift', 'available', 'last_check_in_at'];
 
     protected function casts(): array
     {
         return [
             'available' => 'boolean',
+            'last_check_in_at' => 'datetime',
         ];
     }
 

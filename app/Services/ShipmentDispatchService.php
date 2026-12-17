@@ -208,7 +208,10 @@ class ShipmentDispatchService
         if ($started) {
             DeliveryRoute::where('id', $routeId)
                 ->where('status', 'Pending')
-                ->update(['status' => 'In progress']);
+                ->update([
+                    'status' => 'In progress',
+                    'departed_at' => now(),
+                ]);
         }
     }
 

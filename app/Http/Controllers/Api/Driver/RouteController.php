@@ -54,7 +54,7 @@ class RouteController extends Controller
             ], 422);
         }
 
-        $route->update(['status' => 'In progress']);
+        $route->update(['status' => 'In progress', 'departed_at' => now()]);
 
         RouteAuditLog::create([
             'route_id' => $route->id,
