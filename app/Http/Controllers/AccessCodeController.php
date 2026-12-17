@@ -42,6 +42,17 @@ class AccessCodeController extends Controller
         ], 201);
     }
 
+    /** Revoca todos los códigos pendientes del compartimento (Operations). */
+    public function destroy(Compartment $compartment): JsonResponse
+    {
+        $revoked = $this->codes->revokeActive($compartment);
+
+        return response()->json([
+            'compartment_id' => $compartment->id,
+            'revoked' => $revoked,
+        ]);
+    }
+
     /** El chofer verifica y consume su código (PIN o QR) en la estación. */
     public function verify(Request $request): JsonResponse
     {

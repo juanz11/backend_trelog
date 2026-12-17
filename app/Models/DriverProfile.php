@@ -11,12 +11,24 @@ class DriverProfile extends Model
 {
     protected $fillable = ['user_id', 'driver_id', 'initials', 'vehicle', 'hub', 'shift', 'available', 'last_check_in_at'];
 
+    protected $appends = ['safety_hold', 'safety_hold_reason'];
+
     protected function casts(): array
     {
         return [
             'available' => 'boolean',
             'last_check_in_at' => 'datetime',
         ];
+    }
+
+    public function getSafetyHoldAttribute(): bool
+    {
+        return $this->vehicles->contains('safety_hold', true);
+    }
+
+    public function getSafetyHoldReasonAttribute(): ?string
+    {
+        return $this->vehicles->firstWhere('safety_hold', true)?->safety_hold_reason;
     }
 
     public function user(): BelongsTo

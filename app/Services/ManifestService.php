@@ -4,12 +4,14 @@ namespace App\Services;
 
 use App\Exceptions\ManifestException;
 use App\Models\Manifest;
+use App\Models\Compartment;
 use App\Models\ManifestDetail;
 use App\Models\ManifestHandoverScan;
 use App\Models\ManifestTransferRequest;
 use App\Models\Shipment;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use App\Services\AccessCodeService;
 use App\Services\DriverNotificationService;
 use App\Services\ShipmentDispatchService;
 
@@ -224,18 +226,26 @@ class ManifestService
     }
 
     /** Operador asigna chofer + vehículo (CREADO → ASIGNADO). */
-    public function assign(Manifest $manifest, int $driverId, ?int $vehicleId): Manifest
+    /** @return array{manifest: Manifest, issued_codes: array} */
+    public function assign(Manifest $manifest, int $driverId, ?int $vehicleId): array
     {
         $this->assertTransition($manifest, 'asignar');
         if (! $vehicleId) {
             throw new ManifestException('ASIGNACION_INCOMPLETA', 'Asignar requiere chofer y vehículo');
         }
+        $reassigned = (int) $manifest->driver_id !== (int) $driverId
+            || (int) $manifest->vehicle_id !== (int) $vehicleId;
+
         $manifest->update([
             'status' => Manifest::STATUS_ASIGNADO,
             'driver_id' => $driverId,
             'vehicle_id' => $vehicleId,
             'assignment_rejection_reason' => null,
         ]);
+
+        $issuedCodes = $reassigned
+            ? $this->reissueLockerCodes($manifest, $driverId, $vehicleId)
+            : [];
 
         // Sincronía: asignar el manifiesto al chofer pasa los envíos a "En tránsito".
         $manifest->details()->whereNotNull('shipment_id')->get()
@@ -259,7 +269,36 @@ class ManifestService
             "Se te asignó el manifiesto {$manifest->code} con {$manifest->details()->count()} paradas."
         );
 
-        return $manifest->fresh();
+        return ['manifest' => $manifest->fresh(), 'issued_codes' => $issuedCodes];
+    }
+
+    /**
+     * Sustitución de chofer/vehículo: actualiza los compartimentos vinculados
+     * al manifiesto al nuevo vehículo y emite un PIN/QR nuevo para el chofer
+     * entrante (el anterior queda revocado por ManifestObserver + issue()).
+     */
+    /** @return array<int, array{compartment_id: int, pin: string, qr_payload: string, expires_at: ?string}> */
+    private function reissueLockerCodes(Manifest $manifest, int $driverId, int $vehicleId): array
+    {
+        $driver = User::find($driverId);
+        if (! $driver) {
+            return [];
+        }
+
+        return Compartment::where('manifest_id', $manifest->id)->get()
+            ->map(function (Compartment $compartment) use ($driver, $vehicleId) {
+                $compartment->update(['vehicle_id' => $vehicleId]);
+                $issued = app(AccessCodeService::class)->issue($compartment, $driver);
+
+                return [
+                    'compartment_id' => $compartment->id,
+                    'compartment_label' => $compartment->label,
+                    'pin' => $issued['pin'],
+                    'qr_payload' => $issued['qr_payload'],
+                    'expires_at' => $issued['code']->expires_at?->toIso8601String(),
+                ];
+            })
+            ->all();
     }
 
     /** El chofer rechaza la oferta: vuelve a CREADO sin chofer/vehículo. */
@@ -289,6 +328,20 @@ class ManifestService
     public function startRoute(Manifest $manifest): Manifest
     {
         $this->assertTransition($manifest, 'iniciarRuta');
+        $missing = app(DepartureGateService::class)
+            ->missing($manifest->driver, $manifest->vehicle, $manifest);
+        if ($missing !== []) {
+            abort(
+                in_array(DepartureGateService::MISSING_SAFETY_HOLD, $missing, true) ? 423 : 422,
+                json_encode([
+                    'message' => in_array(DepartureGateService::MISSING_SAFETY_HOLD, $missing, true)
+                        ? 'El vehículo asignado está en Safety Hold: '
+                            . ($manifest->vehicle->safety_hold_reason ?? 'defecto crítico pendiente de resolución.')
+                        : 'Faltan prerequisitos para iniciar la ruta.',
+                    'missing' => $missing,
+                ])
+            );
+        }
         $manifest->update([
             'status' => Manifest::STATUS_EN_RUTA,
             'started_at' => now(),
@@ -764,6 +817,54 @@ class ManifestService
             'discrepancias' => $discrepancias->all(),
             'completo' => $expected->count() > 0 && $pendientes->isEmpty() && $discrepancias->isEmpty(),
             'cerrado' => (bool) $derived->handover_closed_at,
+        ];
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* Verificación de carga — escaneo de paquetes antes de salir         */
+    /* ---------------------------------------------------------------- */
+
+    /**
+     * Registra el escaneo de un bulto del manifiesto en la verificación de
+     * carga previa a la salida. Reusa manifest_handover_scans con phase
+     * 'load' (auditable, con GPS y timestamp).
+     */
+    public function loadScan(Manifest $manifest, string $code, User $scanner, ?float $lat = null, ?float $lng = null): array
+    {
+        $manifest->handoverScans()->create([
+            'tracking_code' => trim($code),
+            'phase' => ManifestHandoverScan::PHASE_LOAD,
+            'scanned_by' => $scanner->id,
+            'lat' => $lat,
+            'lng' => $lng,
+            'scanned_at' => now(),
+        ]);
+
+        return $this->loadStatus($manifest->fresh('handoverScans', 'details'));
+    }
+
+    /** Resumen de la verificación de carga del manifiesto. */
+    public function loadStatus(Manifest $manifest): array
+    {
+        $expected = $manifest->details->pluck('tracking_code');
+        $scanned = $manifest->handoverScans
+            ->where('phase', ManifestHandoverScan::PHASE_LOAD)
+            ->groupBy('tracking_code');
+
+        $verificados = $expected->filter(fn ($c) => $scanned->has($c))->values();
+        $pendientes = $expected->filter(fn ($c) => ! $scanned->has($c))->values();
+        $noEsperados = $scanned->keys()
+            ->filter(fn ($c) => ! $expected->contains($c))
+            ->values();
+
+        return [
+            'esperados' => $expected->count(),
+            'verificados' => $verificados->count(),
+            'pendientes' => $pendientes->all(),
+            'no_esperados' => $noEsperados->all(),
+            'completo' => $expected->count() > 0
+                && $pendientes->isEmpty()
+                && $noEsperados->isEmpty(),
         ];
     }
 

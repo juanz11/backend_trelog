@@ -54,6 +54,20 @@ class RouteController extends Controller
             ], 422);
         }
 
+        $gate = app(\App\Services\DepartureGateService::class);
+        $vehicle = $gate->vehicleForDriver($request->user());
+        $missing = $gate->missing($request->user(), $vehicle);
+        if ($missing !== []) {
+            $hasHold = in_array(\App\Services\DepartureGateService::MISSING_SAFETY_HOLD, $missing, true);
+            return response()->json([
+                'message' => $hasHold
+                    ? "El vehículo {$vehicle->label} ({$vehicle->plate}) está en Safety Hold: "
+                        . ($vehicle->safety_hold_reason ?? 'defecto crítico pendiente de resolución.')
+                    : 'Faltan prerequisitos para iniciar la ruta.',
+                'missing' => $missing,
+            ], $hasHold ? 423 : 422);
+        }
+
         $route->update(['status' => 'In progress', 'departed_at' => now()]);
 
         RouteAuditLog::create([

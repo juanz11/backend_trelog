@@ -191,6 +191,33 @@ class ManifestController extends Controller
         return response()->json($this->service->handoverStatus($manifest));
     }
 
+    /* --------------------- Verificación de carga ---------------------- */
+
+    /**
+     * Escaneo de carga previa a la salida: valida cada paquete contra los
+     * tracking codes esperados del manifiesto propio del chofer.
+     */
+    public function loadScan(Request $request, Manifest $manifest): JsonResponse
+    {
+        $this->authorizeManifest($request, $manifest);
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:100'],
+            'lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'lng' => ['nullable', 'numeric', 'between:-180,180'],
+        ]);
+
+        return response()->json(
+            $this->service->loadScan($manifest, $data['code'], $request->user(), $data['lat'] ?? null, $data['lng'] ?? null)
+        );
+    }
+
+    public function loadStatus(Request $request, Manifest $manifest): JsonResponse
+    {
+        $this->authorizeManifest($request, $manifest);
+
+        return response()->json($this->service->loadStatus($manifest->fresh('handoverScans', 'details')));
+    }
+
     public function handoverClose(Request $request, Manifest $manifest): JsonResponse
     {
         $this->authorizeHandover($request, $manifest);

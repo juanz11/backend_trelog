@@ -58,9 +58,11 @@ class ManifestController extends Controller
             'vehicle_id' => ['required', 'integer', 'exists:vehicles,id'],
         ]);
 
-        $updated = $this->service->assign($manifest, $data['driver_id'], $data['vehicle_id']);
+        $result = $this->service->assign($manifest, $data['driver_id'], $data['vehicle_id']);
 
-        return response()->json($updated->toApi());
+        return response()->json($result['manifest']->toApi() + [
+            'issued_codes' => $result['issued_codes'],
+        ]);
     }
 
     /** Listado de ajustes/diferencias para operations y finanzas. */

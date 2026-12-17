@@ -9,6 +9,7 @@ class ManifestHandoverScan extends Model
 {
     public const PHASE_OUT = 'out';
     public const PHASE_IN = 'in';
+    public const PHASE_LOAD = 'load';
 
     protected $fillable = [
         'manifest_id', 'tracking_code', 'phase', 'scanned_by', 'lat', 'lng', 'scanned_at',

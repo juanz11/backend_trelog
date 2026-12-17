@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Compartment;
+use App\Models\CustodySession;
+use App\Models\Manifest;
 use App\Models\DriverAlert;
+use App\Models\Vehicle;
 use App\Models\Quote;
 use App\Models\Shipment;
 use App\Models\ShipmentRequest;
@@ -78,6 +81,52 @@ class AlertController extends Controller
                 'reference' => ($comp->station?->code ?? 'ST') . "-{$comp->label}",
                 'link' => '/stations',
                 'created_at' => $comp->updated_at,
+            ];
+        }
+
+        $heldVehicles = Vehicle::with('driverProfile.user:id,name')
+            ->where('safety_hold', true)
+            ->get();
+
+        foreach ($heldVehicles as $vehicle) {
+            $driver = $vehicle->driverProfile?->user?->name;
+            $alerts[] = [
+                'type' => 'critical',
+                'title' => 'Vehículo en Safety Hold',
+                'message' => trim("{$vehicle->label} ({$vehicle->plate})"
+                    . ($driver ? " — {$driver}" : '') . ': '
+                    . ($vehicle->safety_hold_reason ?? 'Defecto crítico reportado en inspección pre-viaje.')),
+                'reference' => $vehicle->plate ?? 'VEH-'.$vehicle->id,
+                'link' => '/fleet',
+                'created_at' => $vehicle->safety_hold_at ?? $vehicle->updated_at,
+            ];
+        }
+
+
+        $pendingKeys = CustodySession::with(['driver:id,name', 'compartment.station:id,code'])
+            ->open()
+            ->where(function ($q) {
+                $q->whereHas('route', fn ($r) => $r->where('status', 'Completed'))
+                    ->orWhere(function ($q2) {
+                        $q2->whereNull('route_id')
+                            ->whereNotIn('driver_id', Manifest::whereIn(
+                                'status',
+                                [Manifest::STATUS_ASIGNADO, Manifest::STATUS_EN_RUTA]
+                            )->select('driver_id'));
+                    });
+            })
+            ->get();
+
+        foreach ($pendingKeys as $session) {
+            $alerts[] = [
+                'type' => 'critical',
+                'title' => 'Llave pendiente de devolución',
+                'message' => trim(($session->driver?->name ?? 'Chofer') . ' terminó ruta sin devolver '
+                    . str_replace('_', ' ', $session->item_type)
+                    . ($session->compartment ? " ({$session->compartment->station?->code} · {$session->compartment->label})" : '') . '.'),
+                'reference' => 'CS-' . $session->id,
+                'link' => '/',
+                'created_at' => $session->last_event_at ?? $session->updated_at,
             ];
         }
 

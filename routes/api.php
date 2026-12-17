@@ -19,7 +19,11 @@ use App\Http\Controllers\CompanyVehicleController;
 use App\Http\Controllers\AccessCodeController;
 use App\Http\Controllers\CompartmentController;
 use App\Http\Controllers\CustodySessionController;
+use App\Http\Controllers\DispatchBoardController;
+use App\Http\Controllers\DriverMessageController;
 use App\Http\Controllers\SignatureController;
+use App\Http\Controllers\VehicleInspectionController;
+use App\Http\Controllers\VehicleSafetyHoldController;
 use App\Http\Controllers\StationController;
 use App\Http\Controllers\BulkImportController;
 use App\Http\Controllers\LiveTrackingController;
@@ -91,6 +95,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/drivers', [DriverController::class, 'store'])->middleware('permission:drivers.manage');
     Route::patch('/drivers/{user}', [DriverController::class, 'update'])->middleware('permission:drivers.manage');
     Route::get('/driver-locations/live', [LiveTrackingController::class, 'index'])->middleware('permission:drivers.manage');
+    Route::get('/dispatch-board', [DispatchBoardController::class, 'index'])->middleware('permission:drivers.manage');
+    Route::get('/vehicle-inspections', [VehicleInspectionController::class, 'opsIndex'])->middleware('permission:drivers.manage');
+    Route::get('/driver-messages/threads', [DriverMessageController::class, 'threads'])->middleware('permission:drivers.manage');
+    Route::get('/drivers/{user}/messages', [DriverMessageController::class, 'opsThread'])->middleware('permission:drivers.manage');
+    Route::post('/drivers/{user}/messages', [DriverMessageController::class, 'opsStore'])->middleware('permission:drivers.manage');
+    Route::post('/drivers/{user}/messages/read-all', [DriverMessageController::class, 'opsMarkRead'])->middleware('permission:drivers.manage');
+    Route::get('/vehicle-inspections/{inspection}', [VehicleInspectionController::class, 'opsShow'])->middleware('permission:drivers.manage');
     Route::prefix('company-vehicles')->middleware('permission:drivers.manage')->group(function () {
         Route::get('/types', [CompanyVehicleController::class, 'types']);
         Route::get('/', [CompanyVehicleController::class, 'index']);
@@ -108,6 +119,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/compartments/{compartment}', [CompartmentController::class, 'update'])->middleware('permission:drivers.manage');
     Route::delete('/compartments/{compartment}', [CompartmentController::class, 'destroy'])->middleware('permission:drivers.manage');
     Route::post('/compartments/{compartment}/access-codes', [AccessCodeController::class, 'store'])->middleware('permission:drivers.manage');
+    Route::delete('/compartments/{compartment}/access-codes', [AccessCodeController::class, 'destroy'])->middleware('permission:drivers.manage');
+    Route::patch('/vehicles/{vehicle}/safety-hold', [VehicleSafetyHoldController::class, 'update'])->middleware('permission:drivers.manage');
     Route::get('/documents/pending', [DocumentController::class, 'pending'])->middleware('permission:drivers.manage');
     Route::post('/documents/{document}/review', [DocumentController::class, 'review'])->middleware('permission:drivers.manage');
     Route::get('/incidents', [IncidentAdminController::class, 'index'])->middleware('permission:incidents.view');
@@ -366,6 +379,12 @@ Route::prefix('driver')->group(function () {
         Route::post('/custody-sessions/{session}/events', [CustodySessionController::class, 'event']);
         Route::get('/signatures', [SignatureController::class, 'index']);
         Route::post('/signatures', [SignatureController::class, 'store']);
+        Route::get('/inspections', [VehicleInspectionController::class, 'index']);
+        Route::get('/messages', [DriverMessageController::class, 'index']);
+        Route::post('/messages', [DriverMessageController::class, 'store']);
+        Route::post('/messages/read-all', [DriverMessageController::class, 'markRead']);
+        Route::get('/inspections/status', [VehicleInspectionController::class, 'status']);
+        Route::post('/inspections', [VehicleInspectionController::class, 'store']);
         Route::post('/device-token', [DeviceTokenController::class, 'store']);
         Route::delete('/device-token', [DeviceTokenController::class, 'destroy']);
         Route::post('/location', [LocationController::class, 'store']);
@@ -403,6 +422,8 @@ Route::prefix('driver')->group(function () {
         Route::get('/manifests/{manifest}/handover', [DriverManifestController::class, 'handoverStatus']);
         Route::post('/manifests/{manifest}/handover/scan', [DriverManifestController::class, 'handoverScan']);
         Route::post('/manifests/{manifest}/handover/close', [DriverManifestController::class, 'handoverClose']);
+        Route::get('/manifests/{manifest}/load-check', [DriverManifestController::class, 'loadStatus']);
+        Route::post('/manifests/{manifest}/load-scan', [DriverManifestController::class, 'loadScan']);
 
         Route::get('/incidents', [IncidentController::class, 'index']);
         Route::post('/incidents', [IncidentController::class, 'store']);
