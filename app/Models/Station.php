@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['code', 'name', 'type', 'hub', 'active'])]
+#[Fillable(['external_id', 'code', 'name', 'type', 'hub', 'active', 'last_seen_at'])]
 class Station extends Model
 {
     public const TYPE_KEY = 'key';
@@ -16,6 +16,7 @@ class Station extends Model
     {
         return [
             'active' => 'boolean',
+            'last_seen_at' => 'datetime',
         ];
     }
 

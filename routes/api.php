@@ -20,7 +20,9 @@ use App\Http\Controllers\AccessCodeController;
 use App\Http\Controllers\CompartmentController;
 use App\Http\Controllers\CustodySessionController;
 use App\Http\Controllers\DispatchBoardController;
+use App\Http\Controllers\AuditTrailController;
 use App\Http\Controllers\PostTripReportController;
+use App\Http\Controllers\ShiftReportController;
 use App\Http\Controllers\DriverMessageController;
 use App\Http\Controllers\SignatureController;
 use App\Http\Controllers\VehicleInspectionController;
@@ -84,6 +86,9 @@ Route::post('/contact', [ContactController::class, 'store'])->middleware('thrott
 Route::post('/webhooks/stripe', [StripeWebhookController::class, 'handle']);
 
 // Protected routes
+// Webhooks del hardware de lockers (auth por X-Locker-Token, no sanctum).
+Route::post('/lockers/webhook', [App\Http\Controllers\LockerWebhookController::class, 'handle']);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
@@ -99,6 +104,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/dispatch-board', [DispatchBoardController::class, 'index'])->middleware('permission:drivers.manage');
     Route::get('/vehicle-inspections', [VehicleInspectionController::class, 'opsIndex'])->middleware('permission:drivers.manage');
     Route::get('/post-trip-reports', [PostTripReportController::class, 'opsIndex'])->middleware('permission:drivers.manage');
+    Route::get('/custody-sessions', [CustodySessionController::class, 'opsIndex'])->middleware('permission:drivers.manage');
+    Route::post('/custody-sessions/{session}/manual-release', [CustodySessionController::class, 'manualRelease'])->middleware('permission:drivers.manage');
+    Route::get('/shift-reports', [ShiftReportController::class, 'index'])->middleware('permission:drivers.manage');
+    Route::get('/shift-reports/{shiftReport}', [ShiftReportController::class, 'show'])->middleware('permission:drivers.manage');
+    Route::get('/shift-reports/{shiftReport}/export', [ShiftReportController::class, 'export'])->middleware('permission:drivers.manage');
+    Route::get('/audit-trail', [AuditTrailController::class, 'index'])->middleware('permission:audit.view_limited|drivers.manage');
     Route::get('/driver-messages/threads', [DriverMessageController::class, 'threads'])->middleware('permission:drivers.manage');
     Route::get('/drivers/{user}/messages', [DriverMessageController::class, 'opsThread'])->middleware('permission:drivers.manage');
     Route::post('/drivers/{user}/messages', [DriverMessageController::class, 'opsStore'])->middleware('permission:drivers.manage');
@@ -376,6 +387,7 @@ Route::prefix('driver')->group(function () {
         Route::post('/logout', [DriverAuthController::class, 'logout']);
         Route::post('/check-in', [ShiftController::class, 'checkIn']);
         Route::post('/check-out', [ShiftController::class, 'checkOut']);
+        Route::get('/access-codes/compartments', [AccessCodeController::class, 'compartments']);
         Route::post('/access-codes/verify', [AccessCodeController::class, 'verify']);
         Route::get('/custody-sessions', [CustodySessionController::class, 'index']);
         Route::post('/custody-sessions', [CustodySessionController::class, 'store']);

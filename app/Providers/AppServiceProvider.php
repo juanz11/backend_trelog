@@ -27,6 +27,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(\App\Services\Lockers\LockerGateway::class, fn () => match (config('lockers.driver')) {
+            'http' => new \App\Services\Lockers\HttpLockerGateway(),
+            default => new \App\Services\Lockers\NullLockerGateway(),
+        });
         //
     }
 

@@ -84,6 +84,52 @@ class CustodySessionController extends Controller
     }
 
     /**
+     * Modo contingencia: si un locker pierde conexión, Operations autoriza
+     * la entrega/retiro manual del ítem. La transición pasa por la máquina
+     * de estados igual que una confirmación normal, pero el custody log
+     * queda marcado manual_release + authorized_by (trazable en auditoría).
+     */
+    public function manualRelease(Request $request, CustodySession $session): JsonResponse
+    {
+        $data = $request->validate([
+            'event' => ['required', Rule::in([
+                CustodyStateMachine::EVENT_ITEM_REMOVED,
+                CustodyStateMachine::EVENT_ITEM_RETURNED,
+            ])],
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        try {
+            $session = $this->machine->apply($session, $data['event'], [
+                'manual_release' => true,
+                'authorized_by' => $request->user()->id,
+                'reason' => $data['reason'],
+            ]);
+        } catch (DomainException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'state' => $session->fresh()->state,
+            ], 422);
+        }
+
+        return response()->json($session);
+    }
+
+    /** Sesiones de custodia abiertas para Operations (por compartimento). */
+    public function opsIndex(Request $request): JsonResponse
+    {
+        $query = CustodySession::with(['driver:id,name', 'compartment:id,station_id,label', 'compartment.station:id,code,name'])
+            ->open()
+            ->latest();
+
+        if ($request->filled('compartment_id')) {
+            $query->where('compartment_id', $request->integer('compartment_id'));
+        }
+
+        return response()->json($query->limit(100)->get());
+    }
+
+    /**
      * Reporta un evento a la máquina de estados. door_closed, item_removed
      * e item_returned llegan desde la app/estación; door_opened también
      * puede reportarse aquí aunque normalmente lo dispara el consumo del

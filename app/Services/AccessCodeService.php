@@ -87,6 +87,8 @@ class AccessCodeService
         $code->forceFill(['used_at' => now()])->save();
         $compartment->forceFill(['failed_attempts' => 0, 'last_failed_attempt_at' => null])->save();
 
+        $this->lockerCommand(fn ($g) => $g->openDoor($compartment));
+
         return ['result' => self::RESULT_OK, 'code' => $code];
     }
 
@@ -131,9 +133,29 @@ class AccessCodeService
      */
     public function revokeActive(Compartment $compartment): int
     {
-        return $compartment->accessCodes()
+        $revoked = $compartment->accessCodes()
             ->pending()
             ->update(['revoked_at' => now()]);
+
+        if ($revoked > 0) {
+            $this->lockerCommand(fn ($g) => $g->revokeAccess($compartment));
+        }
+
+        return $revoked;
+    }
+
+    /**
+     * Los comandos al hardware nunca rompen el flujo: si el locker está
+     * caído, el fallo se registra y la operación continúa (la
+     * contingencia manual cubre ese caso).
+     */
+    private function lockerCommand(callable $command): void
+    {
+        try {
+            $command(app(\App\Services\Lockers\LockerGateway::class));
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("locker: comando falló: {$e->getMessage()}");
+        }
     }
 
     /** Revoca los códigos pendientes de todos los compartimentos vinculados al manifiesto. */

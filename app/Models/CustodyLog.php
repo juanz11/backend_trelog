@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
 
-#[Fillable(['custody_session_id', 'item_type', 'action', 'driver_id', 'station_id', 'compartment_id', 'route_id', 'recorded_at', 'signature_hash'])]
+#[Fillable(['custody_session_id', 'item_type', 'action', 'driver_id', 'station_id', 'compartment_id', 'route_id', 'recorded_at', 'signature_hash', 'manual_release', 'authorized_by'])]
 class CustodyLog extends Model
 {
     public const ACTION_REMOVED = 'removed';
@@ -72,6 +72,11 @@ class CustodyLog extends Model
     public function hasValidHash(): bool
     {
         return hash_equals($this->computeEntryHash(), (string) $this->entry_hash);
+    }
+
+    public function authorizedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'authorized_by');
     }
 
     public function session(): BelongsTo

@@ -61,9 +61,12 @@ class ShiftController extends Controller
         $profile->last_check_out_at = now();
         $profile->save();
 
+        $report = app(\App\Services\ShiftReportService::class)->generate($driver);
+
         return response()->json([
             'user' => $driver->fresh('driverProfile'),
             'checked_out_at' => $profile->last_check_out_at->toIso8601String(),
+            'shift_report_id' => $report->id,
             'message' => 'Turno cerrado.',
         ]);
     }

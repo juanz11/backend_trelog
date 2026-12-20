@@ -37,6 +37,20 @@ class CustodyStateMachine
         self::EVENT_ITEM_RETURNED,
     ];
 
+    /**
+     * Transiciones de contingencia: solo válidas con contexto
+     * manual_release (autorización de Operations cuando el locker no
+     * responde y la puerta nunca reportó apertura).
+     */
+    private const MANUAL_TRANSITIONS = [
+        CustodySession::STATE_SEALED => [
+            self::EVENT_ITEM_REMOVED => CustodySession::STATE_IN_POSSESSION,
+        ],
+        CustodySession::STATE_IN_POSSESSION => [
+            self::EVENT_ITEM_RETURNED => CustodySession::STATE_RETURNED,
+        ],
+    ];
+
     /** Eventos que sí modifican la custodia y generan CustodyLog. */
     private const CUSTODY_EVENTS = [
         self::EVENT_ITEM_REMOVED => CustodyLog::ACTION_REMOVED,
@@ -117,7 +131,10 @@ class CustodyStateMachine
 
         return DB::transaction(function () use ($session, $event, $context) {
             $session = CustodySession::lockForUpdate()->findOrFail($session->id);
-            $next = self::TRANSITIONS[$session->state][$event] ?? null;
+            $next = self::TRANSITIONS[$session->state][$event]
+                ?? (($context['manual_release'] ?? false)
+                    ? self::MANUAL_TRANSITIONS[$session->state][$event] ?? null
+                    : null);
 
             if ($next === null && ! in_array($event, self::IDEMPOTENT[$session->state] ?? [], true)) {
                 throw new DomainException("Evento '{$event}' no válido en estado '{$session->state}'.");
@@ -199,6 +216,8 @@ class CustodyStateMachine
                     'action' => $action,
                     'at' => $at->toIso8601String(),
                 ])),
+            'manual_release' => (bool) ($context['manual_release'] ?? false),
+            'authorized_by' => $context['authorized_by'] ?? null,
         ]);
     }
 }

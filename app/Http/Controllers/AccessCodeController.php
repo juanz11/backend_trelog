@@ -53,6 +53,34 @@ class AccessCodeController extends Controller
         ]);
     }
 
+    /** Compartimentos con un código activo (pendiente y vigente) emitido
+     *  al chofer autenticado — alimenta el selector de la app. */
+    public function compartments(Request $request): JsonResponse
+    {
+        $compartments = Compartment::query()
+            ->select('id', 'station_id', 'label', 'status')
+            ->with('station:id,code,name')
+            ->whereHas('accessCodes', function ($q) use ($request) {
+                $q->where('driver_id', $request->user()->id)
+                    ->pending()
+                    ->where('expires_at', '>', now());
+            })
+            ->orderBy('label')
+            ->get()
+            ->map(fn ($c) => [
+                'id' => $c->id,
+                'label' => $c->label,
+                'status' => $c->status,
+                'station' => $c->station ? [
+                    'id' => $c->station->id,
+                    'code' => $c->station->code,
+                    'name' => $c->station->name,
+                ] : null,
+            ]);
+
+        return response()->json($compartments);
+    }
+
     /** El chofer verifica y consume su código (PIN o QR) en la estación. */
     public function verify(Request $request): JsonResponse
     {

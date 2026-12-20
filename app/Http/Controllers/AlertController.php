@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Compartment;
+use App\Models\Station;
 use App\Models\CustodySession;
 use App\Models\Manifest;
 use App\Models\DriverAlert;
@@ -102,6 +103,28 @@ class AlertController extends Controller
             ];
         }
 
+
+        $ttl = (int) config('lockers.heartbeat_ttl', 5);
+        $offlineStations = Station::where('active', true)
+            ->where(fn ($q) => $q
+                ->whereNull('last_seen_at')
+                ->orWhere('last_seen_at', '<', now()->subMinutes($ttl)))
+            ->get();
+
+        foreach ($offlineStations as $station) {
+            $alerts[] = [
+                'type' => 'critical',
+                'title' => 'Estación sin conexión',
+                'message' => "{$station->code} ({$station->name})"
+                    . ($station->last_seen_at
+                        ? ' sin heartbeat desde ' . $station->last_seen_at->diffForHumans()
+                        : ' nunca reportó heartbeat')
+                    . '. Habilitar contingencia manual.',
+                'reference' => $station->code,
+                'link' => '/stations',
+                'created_at' => $station->last_seen_at ?? $station->updated_at,
+            ];
+        }
 
         $pendingKeys = CustodySession::with(['driver:id,name', 'compartment.station:id,code'])
             ->open()
