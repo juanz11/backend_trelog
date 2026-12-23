@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\ManifestException;
 use App\Models\DeliveryRoute;
+use App\Models\Incident;
 use App\Models\Manifest;
 use App\Models\ManifestDetail;
 use App\Models\PricingConfig;
@@ -28,6 +29,11 @@ class ShipmentDispatchService
      * Statuses that count as a shipment cancellation (ES + EN variants).
      */
     public const CANCELLED_STATUSES = ['cancelled', 'cancelado'];
+
+    /**
+     * Statuses that count as a completed delivery (ES + EN variants).
+     */
+    public const DELIVERED_STATUSES = ['delivered', 'entregado', 'entregada'];
 
     /**
      * Assign (or unassign) a driver and keep the driver route in sync.
@@ -100,8 +106,19 @@ class ShipmentDispatchService
             // recobro email already sees the charged amount.
             $shipment->update(array_merge(
                 ['status' => $status],
-                $this->cancellationFeeAttributes($shipment, $previous, $status)
+                $this->cancellationFeeAttributes($shipment, $previous, $status),
+                $this->deliveryAttributes($previous, $status)
             ));
+
+            // Una cancelación efectiva resuelve las solicitudes de
+            // cancelación abiertas para este envío.
+            if (in_array($status, self::CANCELLED_STATUSES, true)
+                && ! in_array($previous, self::CANCELLED_STATUSES, true)) {
+                Incident::where('ship', $shipment->tracking_number)
+                    ->where('category', 'cancel')
+                    ->whereIn('status', ['open', 'investigating'])
+                    ->update(['status' => 'resolved']);
+            }
 
             $driver = $shipment->driver;
             if ($driver) {
@@ -357,6 +374,26 @@ class ShipmentDispatchService
                 'cancel_fee' => null,
                 'cancel_fee_percent' => null,
             ];
+        }
+
+        return [];
+    }
+
+    /**
+     * Delivery timestamp for a status transition: stamped when the shipment
+     * enters a delivered state, cleared if it leaves one (corrections).
+     */
+    private function deliveryAttributes(string $previous, string $status): array
+    {
+        $wasDelivered = in_array($previous, self::DELIVERED_STATUSES, true);
+        $isDelivered = in_array($status, self::DELIVERED_STATUSES, true);
+
+        if ($isDelivered && ! $wasDelivered) {
+            return ['delivered_at' => now()];
+        }
+
+        if ($wasDelivered && ! $isDelivered) {
+            return ['delivered_at' => null];
         }
 
         return [];

@@ -123,6 +123,18 @@ class ShipmentController extends Controller
 
         abort_if($shipment->driver_id !== $driver->id, 403, 'Este envío no está asignado a ti.');
 
+        abort_if(
+            in_array($shipment->status, self::CLOSED_STATUSES, true),
+            422,
+            'Este envío ya está cerrado.'
+        );
+
+        abort_if(
+            $shipment->status === 'cancel_requested',
+            422,
+            'Este envío tiene una cancelación en revisión. Espera indicaciones de operaciones.'
+        );
+
         $route = $shipment->stop?->route;
         $inProgressRoute = \App\Models\DeliveryRoute::where('driver_id', $driver->id)
             ->where('status', 'In progress')

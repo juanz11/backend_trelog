@@ -252,6 +252,17 @@ class ShipmentController extends Controller
                 ], 422);
             }
 
+            // Un envío pagado nunca puede quedar en $0: indica que la
+            // cotización falló (servicio sin tarifa o direcciones no
+            // geocodificadas) o que el cliente declaró un monto inválido.
+            if ((float) ($data['amount'] ?? 0) <= 0) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'quote_unavailable',
+                    'message' => 'No se pudo calcular la tarifa del envío. Revisa el tipo de servicio y las direcciones.',
+                ], 422);
+            }
+
             if ($method === 'card') {
                 if (empty($data['payment_intent_id']) || empty($data['amount']) || (float) $data['amount'] <= 0) {
                     return response()->json([
