@@ -219,29 +219,41 @@ PROMPT;
 
         // Columnas del archivo que ningún campo reconoce.
         $knownNeedles = ['origen', 'origin', 'from', 'sale', 'destino', 'destination', 'to', 'city', 'ciudad',
-            'nombre', 'name', 'destinatario', 'receiver', 'cliente', 'tel', 'phone', 'celular', 'whatsapp',
-            'movil', 'direccion', 'address', 'dir ', 'pais', 'country', 'nacionalidad', 'email', 'correo',
-            'e-mail', 'nota', 'note', 'referencia', 'ref', 'orden', 'pedido'];
+            'nombre', 'name', 'destinatario', 'destinataria', 'receiver', 'cliente', 'tel', 'phone', 'celular', 'whatsapp',
+            'movil', 'direccion', 'address', 'addr', 'pais', 'country', 'nacionalidad', 'email', 'correo',
+            'e-mail', 'mail', 'nota', 'note', 'referencia', 'ref', 'orden', 'pedido',
+            'empresa', 'company', 'compania', 'negocio', 'business'];
+
+        $hit = fn (string $header, string $needle) => mb_strlen($needle) <= 3
+            // agujas cortas con límite de "palabra": "to" no debe casar "dato"
+            ? (bool) preg_match('/(^|[^a-z0-9])' . preg_quote($needle, '/') . '/', $this->normHeader($header))
+            : str_contains($this->normHeader($header), $needle);
 
         if (is_array($rows)) {
             $headers = array_keys($rows[0] ?? []);
             foreach ($headers as $h) {
-                $hl = mb_strtolower((string) $h);
-                $hit = false;
                 foreach ($knownNeedles as $n) {
-                    if (str_contains($hl, $n)) { $hit = true; break; }
+                    if ($hit((string) $h, $n)) { continue 2; }
                 }
-                if (! $hit) $unrecognized[] = (string) $h;
+                $unrecognized[] = (string) $h;
             }
         }
 
         if (is_array($rows)) {
             foreach ($rows as $row) {
-                $get = function (array $needles) use ($row) {
+                // Columnas marcadas como origen/remitente no alimentan campos
+                // del destinatario (ni al revés).
+                $originMarks = ['origen', 'origin', 'remitente', 'sender'];
+                $get = function (array $needles, array $exclude = []) use ($row, $hit) {
                     foreach ($row as $k => $v) {
-                        $lk = mb_strtolower((string) $k);
+                        $nk = $this->normHeader((string) $k);
+                        foreach ($exclude as $x) {
+                            if (str_contains($nk, $x)) {
+                                continue 2;
+                            }
+                        }
                         foreach ($needles as $n) {
-                            if (str_contains($lk, $n)) {
+                            if ($hit((string) $k, $n)) {
                                 return $v;
                             }
                         }
@@ -250,13 +262,14 @@ PROMPT;
                 };
                 $shipments[] = [
                     'origin' => $get(['origen', 'origin', 'from', 'sale']) ?: ($defaults['city'] ?? null),
-                    'destination' => $get(['destino', 'destination', 'destinatario ciudad', 'to', 'city', 'ciudad']),
-                    'recipient_name' => $get(['nombre', 'name', 'destinatario', 'receiver', 'cliente']),
-                    'recipient_phone' => $get(['tel', 'phone', 'celular', 'whatsapp', 'movil']),
-                    'recipient_address' => $get(['direccion', 'address', 'dir ']),
-                    'recipient_city' => $get(['ciudad', 'city']),
-                    'recipient_country' => $get(['pais', 'country', 'nacionalidad']),
-                    'recipient_email' => $get(['email', 'correo', 'e-mail']),
+                    'destination' => $get(['destino', 'destination', 'destinatario ciudad', 'to', 'city', 'ciudad'], $originMarks),
+                    'recipient_name' => $get(['nombre', 'name', 'destinatario', 'destinataria', 'receiver', 'cliente'], [...$originMarks, 'empresa', 'company', 'compania']),
+                    'recipient_phone' => $get(['tel', 'phone', 'celular', 'whatsapp', 'movil', 'telefono'], $originMarks),
+                    'recipient_company' => $get(['empresa', 'company', 'compania', 'negocio', 'business'], $originMarks),
+                    'recipient_address' => $get(['direccion', 'address', 'addr'], $originMarks),
+                    'recipient_city' => $get(['ciudad', 'city'], $originMarks),
+                    'recipient_country' => $get(['pais', 'country', 'nacionalidad'], $originMarks),
+                    'recipient_email' => $get(['email', 'correo', 'e-mail', 'mail'], $originMarks),
                     'notes' => $get(['nota', 'note', 'referencia', 'ref', 'orden', 'pedido']),
                     'service_type' => 'Terrestre',
                     'delivery_mode' => 'standard',
@@ -264,7 +277,23 @@ PROMPT;
             }
         }
 
+        // Datos críticos ausentes en TODAS las filas del archivo.
+        foreach (['recipient_name', 'recipient_phone', 'recipient_address', 'recipient_city', 'destination'] as $f) {
+            if ($shipments && ! array_filter($shipments, fn ($s) => isset($s[$f]) && trim((string) $s[$f]) !== '')) {
+                $missing[] = $f;
+            }
+        }
+
         return ['shipments' => $shipments, 'warnings' => $warnings, 'missing_columns' => $missing, 'unrecognized_columns' => $unrecognized, 'source' => 'heuristic'];
+    }
+
+    /** Normaliza un encabezado para el match: minúsculas y sin acentos. */
+    private function normHeader(string $h): string
+    {
+        return strtr(mb_strtolower($h), [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+            'ü' => 'u', 'ñ' => 'n',
+        ]);
     }
 
     private function jsonOrEmpty(array $data): string
